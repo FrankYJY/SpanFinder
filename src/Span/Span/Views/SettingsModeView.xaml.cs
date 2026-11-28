@@ -56,9 +56,22 @@ public sealed partial class SettingsModeView : UserControl
     {
         this.InitializeComponent();
 
-        // Set version from Package manifest + auto-generated build date
-        var v = Windows.ApplicationModel.Package.Current.Id.Version;
-        VersionLabel.Text = $"v{v.Major}.{v.Minor}.{v.Build} (Build {BuildInfo.BuildDate})";
+        // Set version from Package manifest + auto-generated build date.
+        // Unpackaged dev runs have no package identity, so fall back to the assembly version.
+        string versionText;
+        try
+        {
+            var v = Windows.ApplicationModel.Package.Current.Id.Version;
+            versionText = $"v{v.Major}.{v.Minor}.{v.Build}";
+        }
+        catch
+        {
+            var av = typeof(SettingsModeView).Assembly.GetName().Version;
+            versionText = av != null
+                ? $"v{av.Major}.{av.Minor}.{av.Build}"
+                : "vdev";
+        }
+        VersionLabel.Text = $"{versionText} (Build {BuildInfo.BuildDate})";
 
         _settings = App.Current.Services.GetRequiredService<Services.SettingsService>();
         _sections = new ScrollViewer[]
@@ -165,6 +178,9 @@ public sealed partial class SettingsModeView : UserControl
             // Shelf
             ShelfEnabledToggle.IsOn = _settings.ShelfEnabled;
             ShelfSaveToggle.IsOn = _settings.ShelfSaveEnabled;
+            RemoteEditAutoUploadToggle.IsOn = _settings.AutoUploadRemoteEdits;
+            RemoteTransferConcurrencyCombo.SelectedIndex =
+                Math.Clamp(_settings.MaxConcurrentRemoteTransfers, 1, 8) - 1;
 
             // Preview: show folder info
             PreviewFolderInfoToggle.IsOn = _settings.PreviewShowFolderInfo;
@@ -366,6 +382,12 @@ public sealed partial class SettingsModeView : UserControl
             catch { }
         };
         ShelfSaveToggle.Toggled += (s, e) => { if (!_isLoading) _settings.ShelfSaveEnabled = ShelfSaveToggle.IsOn; };
+        RemoteEditAutoUploadToggle.Toggled += (s, e) => { if (!_isLoading) _settings.AutoUploadRemoteEdits = RemoteEditAutoUploadToggle.IsOn; };
+        RemoteTransferConcurrencyCombo.SelectionChanged += (s, e) =>
+        {
+            if (!_isLoading && RemoteTransferConcurrencyCombo.SelectedIndex >= 0)
+                _settings.MaxConcurrentRemoteTransfers = RemoteTransferConcurrencyCombo.SelectedIndex + 1;
+        };
 
         // Preview: show folder info
         PreviewFolderInfoToggle.Toggled += (s, e) => { if (!_isLoading) _settings.PreviewShowFolderInfo = PreviewFolderInfoToggle.IsOn; };
@@ -511,12 +533,14 @@ public sealed partial class SettingsModeView : UserControl
             ShellExtrasToggle, ShellExtensionsToggle, GitIntegrationToggle,
             HexPreviewToggle, FileHashToggle, CopilotMenuToggle, ContextMenuToggle, CrashReportToggle,
             IsolatedThumbsToggle, WasdNavToggle,
-            DefaultFileManagerToggle, DefaultFMWinEToggle, DefaultPreviewToggle, PreviewFolderInfoToggle, ShelfSaveToggle, ShelfEnabledToggle })
+            DefaultFileManagerToggle, DefaultFMWinEToggle, DefaultPreviewToggle, PreviewFolderInfoToggle, ShelfSaveToggle, ShelfEnabledToggle,
+            RemoteEditAutoUploadToggle })
             Helpers.CursorHelper.SetHandCursor(toggle);
 
         Helpers.CursorHelper.SetHandCursor(IconPackCombo);
         Helpers.CursorHelper.SetHandCursor(LanguageCombo);
         Helpers.CursorHelper.SetHandCursor(TerminalCombo);
+        Helpers.CursorHelper.SetHandCursor(RemoteTransferConcurrencyCombo);
         Helpers.CursorHelper.SetHandCursor(Tab1ViewModeCombo);
         Helpers.CursorHelper.SetHandCursor(Tab2ViewModeCombo);
     }
@@ -845,6 +869,10 @@ public sealed partial class SettingsModeView : UserControl
             HexPreviewDesc.Text = _loc.Get("Settings_HexPreviewDesc");
             FileHashLabel.Text = _loc.Get("Settings_FileHash");
             FileHashDesc.Text = _loc.Get("Settings_FileHashDesc");
+            RemoteEditAutoUploadLabel.Text = _loc.Get("Settings_AutoUploadRemoteEdits");
+            RemoteEditAutoUploadDesc.Text = _loc.Get("Settings_AutoUploadRemoteEditsDesc");
+            RemoteTransferConcurrencyLabel.Text = _loc.Get("Settings_RemoteTransferConcurrency");
+            RemoteTransferConcurrencyDesc.Text = _loc.Get("Settings_RemoteTransferConcurrencyDesc");
 
             // Support Development
             SupportTitle.Text = _loc.Get("Settings_SupportTitle") ?? "Support Development";

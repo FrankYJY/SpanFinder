@@ -21,11 +21,13 @@ namespace Span.ViewModels
     public partial class QuickLookViewModel : ObservableObject, IDisposable
     {
         private readonly PreviewService _previewService;
+        private readonly RemoteFileOpenService? _remoteFileOpenService;
         private readonly ArchiveReaderService? _archiveReader;
         private readonly ISettingsService? _settings;
         private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcherQueue;
         private CancellationTokenSource? _currentCts;
         private bool _disposed;
+        private const long MaxRemotePreviewBytes = 64L * 1024 * 1024;
 
         // --- State ---
         [ObservableProperty] private bool _isLoading;
@@ -125,6 +127,7 @@ namespace Span.ViewModels
             _previewService = previewService;
             _dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             _archiveReader = App.Current.Services.GetService<ArchiveReaderService>();
+            _remoteFileOpenService = App.Current.Services.GetService<RemoteFileOpenService>();
 
             try
             {
@@ -219,6 +222,33 @@ namespace Span.ViewModels
                     if (staged is null) previewType = PreviewType.Generic;
                     else previewPath = staged;
                 }
+                else if (item is not FolderViewModel &&
+                         previewType != PreviewType.Generic &&
+                         Services.FileSystemRouter.IsRemotePath(previewPath))
+                {
+                    if (item.SizeValue > MaxRemotePreviewBytes || _remoteFileOpenService == null)
+                    {
+                        previewType = PreviewType.Generic;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            previewPath = await _remoteFileOpenService.DownloadToTempForReadAsync(
+                                previewPath, MaxRemotePreviewBytes, ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            Helpers.DebugLogger.Log(
+                                $"[QuickLook] remote staging failed: {ex.Message}");
+                            previewType = PreviewType.Generic;
+                        }
+                    }
+                }
 
                 // Reset previous
                 ClearPreviewContent();
@@ -258,8 +288,8 @@ namespace Span.ViewModels
                         break;
 
                     case PreviewType.Media:
-                        MediaSource = await _previewService.LoadMediaSourceAsync(item.Path, ct);
-                        var mediaMeta = await _previewService.GetMediaMetadataAsync(item.Path, ct);
+                        MediaSource = await _previewService.LoadMediaSourceAsync(previewPath, ct);
+                        var mediaMeta = await _previewService.GetMediaMetadataAsync(previewPath, ct);
                         if (mediaMeta != null)
                         {
                             Duration = mediaMeta.Duration.ToString(@"hh\:mm\:ss");
@@ -284,7 +314,7 @@ namespace Span.ViewModels
                         break;
 
                     case PreviewType.Archive:
-                        await LoadArchivePreviewAsync(item.Path, ct);
+                        await LoadArchivePreviewAsync(previewPath, ct);
                         break;
 
                     case PreviewType.Folder:

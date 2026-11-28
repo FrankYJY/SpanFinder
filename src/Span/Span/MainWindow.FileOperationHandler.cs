@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -2228,65 +2229,107 @@ namespace Span
         internal async Task<(bool proceed, ConflictResolution resolution)> CheckFileConflictsAsync(
             IReadOnlyList<string> sourcePaths, string destDir, string logContext)
         {
-            if (FileSystemRouter.IsRemotePath(destDir))
-                return (true, ConflictResolution.KeepBoth);
+            bool destIsRemote = FileSystemRouter.IsRemotePath(destDir);
 
+            // 원격 경로가 포함된 작업은 큐가 파일별로 충돌을 확인하고,
+            // 사용자가 "모두 적용"을 선택하지 않으면 파일마다 묻는다.
+            if (destIsRemote || sourcePaths.Any(FileSystemRouter.IsRemotePath))
+                return (true, ConflictResolution.Prompt);
+
+            var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
+            IFileSystemProvider? destProvider = null;
+            SemaphoreSlim? destGate = null;
             string? firstConflictSrc = null;
             string? firstConflictDest = null;
 
-            foreach (var srcPath in sourcePaths)
+            try
             {
-                var fileName = System.IO.Path.GetFileName(srcPath);
-                var destPath = System.IO.Path.Combine(destDir, fileName);
-                if (File.Exists(destPath) || Directory.Exists(destPath))
+                if (destIsRemote)
                 {
+                    destProvider = router.GetConnectionForPath(destDir);
+                    if (destProvider == null)
+                    {
+                        // 연결이 없으면 작업 큐가 적절한 오류를 표시한다.
+                        return (true, ConflictResolution.KeepBoth);
+                    }
+
+                    destGate = await RemoteConnectionLock.AcquireAsync(destDir, CancellationToken.None);
+                }
+
+                foreach (var srcPath in sourcePaths)
+                {
+                    string fileName = FileOperationHelpers.GetFileName(srcPath);
+                    string destPath = FileOperationHelpers.CombinePath(destDir, fileName, destIsRemote);
+
                     if (string.Equals(srcPath, destPath, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    firstConflictSrc ??= srcPath;
-                    firstConflictDest ??= destPath;
+
+                    bool exists = false;
+                    if (destIsRemote)
+                    {
+                        try
+                        {
+                            exists = await destProvider!.ExistsAsync(
+                                FileSystemRouter.ExtractRemotePath(destPath),
+                                CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            Helpers.DebugLogger.Log($"[{logContext}] Remote conflict check failed: {ex.Message}");
+                        }
+                    }
+                    else
+                    {
+                        exists = File.Exists(destPath) || Directory.Exists(destPath);
+                    }
+
+                    if (exists)
+                    {
+                        firstConflictSrc = srcPath;
+                        firstConflictDest = destPath;
+                        break;
+                    }
                 }
+            }
+            finally
+            {
+                if (destGate != null)
+                    RemoteConnectionLock.Release(destGate);
             }
 
             if (firstConflictSrc == null || firstConflictDest == null)
                 return (true, ConflictResolution.KeepBoth);
 
+            return await ShowFileConflictDialogAsync(
+                firstConflictSrc, firstConflictDest, logContext);
+        }
+
+        /// <summary>
+        /// 로컬/원격 충돌에 공통으로 사용하는 충돌 해결 대화상자.
+        /// 원격 경로는 연결 잠금을 잡고 메타데이터(크기/수정일/폴더 여부)를 조회한다.
+        /// </summary>
+        private async Task<(bool proceed, ConflictResolution resolution)> ShowFileConflictDialogAsync(
+            string sourcePath,
+            string destinationPath,
+            string logContext)
+        {
+            var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
             var vm = new FileConflictDialogViewModel
             {
-                SourcePath = firstConflictSrc,
-                DestinationPath = firstConflictDest,
+                SourcePath = sourcePath,
+                DestinationPath = destinationPath,
+                // 현재 복사/이동 엔진은 충돌별 개별 질문을 지원하지 않으므로
+                // 이 선택을 이번 작업의 모든 충돌에 적용한다.
+                ApplyToAll = true
             };
 
-            try
-            {
-                if (File.Exists(firstConflictSrc))
-                {
-                    var srcInfo = new FileInfo(firstConflictSrc);
-                    vm.SourceSize = srcInfo.Length;
-                    vm.SourceModified = srcInfo.LastWriteTime;
-                }
-                else if (Directory.Exists(firstConflictSrc))
-                {
-                    vm.SourceModified = new DirectoryInfo(firstConflictSrc).LastWriteTime;
-                }
+            await FillConflictSourceMetadataAsync(vm, router, sourcePath);
+            await FillConflictDestinationMetadataAsync(vm, router, destinationPath);
 
-                if (File.Exists(firstConflictDest))
-                {
-                    var dstInfo = new FileInfo(firstConflictDest);
-                    vm.DestinationSize = dstInfo.Length;
-                    vm.DestinationModified = dstInfo.LastWriteTime;
-                }
-                else if (Directory.Exists(firstConflictDest))
-                {
-                    vm.DestinationModified = new DirectoryInfo(firstConflictDest).LastWriteTime;
-                }
-            }
-            catch (Exception ex)
+            var dialog = new FileConflictDialog(vm)
             {
-                Helpers.DebugLogger.Log($"[{logContext}] Conflict info error: {ex.Message}");
-            }
-
-            var dialog = new FileConflictDialog(vm);
-            dialog.XamlRoot = this.Content.XamlRoot;
+                XamlRoot = this.Content.XamlRoot
+            };
 
             var dialogResult = await ShowContentDialogSafeAsync(dialog);
             if (_isClosed) return (false, ConflictResolution.KeepBoth);
@@ -2296,8 +2339,127 @@ namespace Span
                 return (false, ConflictResolution.KeepBoth);
             }
 
-            Helpers.DebugLogger.Log($"[{logContext}] Conflict resolution: {vm.SelectedResolution}");
+            Helpers.DebugLogger.Log(
+                $"[{logContext}] Conflict resolution: {vm.SelectedResolution} " +
+                $"(sourceRemote={FileSystemRouter.IsRemotePath(sourcePath)}, " +
+                $"destRemote={FileSystemRouter.IsRemotePath(destinationPath)})");
             return (true, vm.SelectedResolution);
+        }
+
+        private static async Task FillConflictSourceMetadataAsync(
+            FileConflictDialogViewModel vm,
+            FileSystemRouter router,
+            string sourcePath)
+        {
+            try
+            {
+                if (FileSystemRouter.IsRemotePath(sourcePath))
+                {
+                    var provider = router.GetConnectionForPath(sourcePath);
+                    if (provider == null) return;
+
+                    var gate = await RemoteConnectionLock.AcquireAsync(
+                        sourcePath, CancellationToken.None);
+                    try
+                    {
+                        string remotePath = FileSystemRouter.ExtractRemotePath(sourcePath);
+                        vm.SourceIsDirectory = await provider.IsDirectoryAsync(
+                            remotePath, CancellationToken.None);
+
+                        if (provider is IResumableFileTransferProvider resumable)
+                        {
+                            if (!vm.SourceIsDirectory)
+                            {
+                                long size = await resumable.GetFileSizeAsync(
+                                    remotePath, CancellationToken.None);
+                                vm.SourceSize = size >= 0 ? size : -1;
+                            }
+
+                            var modified = await resumable.GetLastWriteTimeAsync(
+                                remotePath, CancellationToken.None);
+                            if (modified.HasValue)
+                                vm.SourceModified = modified.Value;
+                        }
+                    }
+                    finally
+                    {
+                        RemoteConnectionLock.Release(gate);
+                    }
+                }
+                else if (File.Exists(sourcePath))
+                {
+                    var info = new FileInfo(sourcePath);
+                    vm.SourceSize = info.Length;
+                    vm.SourceModified = info.LastWriteTime;
+                }
+                else if (Directory.Exists(sourcePath))
+                {
+                    vm.SourceIsDirectory = true;
+                    vm.SourceModified = new DirectoryInfo(sourcePath).LastWriteTime;
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[ConflictDialog] Source metadata error: {ex.Message}");
+            }
+        }
+
+        private static async Task FillConflictDestinationMetadataAsync(
+            FileConflictDialogViewModel vm,
+            FileSystemRouter router,
+            string destinationPath)
+        {
+            try
+            {
+                if (FileSystemRouter.IsRemotePath(destinationPath))
+                {
+                    var provider = router.GetConnectionForPath(destinationPath);
+                    if (provider == null) return;
+
+                    var gate = await RemoteConnectionLock.AcquireAsync(
+                        destinationPath, CancellationToken.None);
+                    try
+                    {
+                        string remotePath = FileSystemRouter.ExtractRemotePath(destinationPath);
+                        vm.DestinationIsDirectory = await provider.IsDirectoryAsync(
+                            remotePath, CancellationToken.None);
+
+                        if (provider is IResumableFileTransferProvider resumable)
+                        {
+                            if (!vm.DestinationIsDirectory)
+                            {
+                                long size = await resumable.GetFileSizeAsync(
+                                    remotePath, CancellationToken.None);
+                                vm.DestinationSize = size >= 0 ? size : -1;
+                            }
+
+                            var modified = await resumable.GetLastWriteTimeAsync(
+                                remotePath, CancellationToken.None);
+                            if (modified.HasValue)
+                                vm.DestinationModified = modified.Value;
+                        }
+                    }
+                    finally
+                    {
+                        RemoteConnectionLock.Release(gate);
+                    }
+                }
+                else if (File.Exists(destinationPath))
+                {
+                    var info = new FileInfo(destinationPath);
+                    vm.DestinationSize = info.Length;
+                    vm.DestinationModified = info.LastWriteTime;
+                }
+                else if (Directory.Exists(destinationPath))
+                {
+                    vm.DestinationIsDirectory = true;
+                    vm.DestinationModified = new DirectoryInfo(destinationPath).LastWriteTime;
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[ConflictDialog] Destination metadata error: {ex.Message}");
+            }
         }
 
         #endregion

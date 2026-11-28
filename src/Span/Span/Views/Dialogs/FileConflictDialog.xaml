@@ -62,7 +62,7 @@
                                    Text="크기:"
                                    FontSize="12"/>
                         <TextBlock Grid.Row="0" Grid.Column="1"
-                                   Text="{x:Bind FormatFileSize(ViewModel.SourceSize), Mode=OneWay}"
+                                   Text="{x:Bind FormatItemSize(ViewModel.SourceSize, ViewModel.SourceIsDirectory), Mode=OneWay}"
                                    FontSize="12"
                                    Margin="4,0,0,0"/>
 
@@ -105,7 +105,7 @@
                                    Text="크기:"
                                    FontSize="12"/>
                         <TextBlock Grid.Row="0" Grid.Column="1"
-                                   Text="{x:Bind FormatFileSize(ViewModel.DestinationSize), Mode=OneWay}"
+                                   Text="{x:Bind FormatItemSize(ViewModel.DestinationSize, ViewModel.DestinationIsDirectory), Mode=OneWay}"
                                    FontSize="12"
                                    Margin="4,0,0,0"/>
 

@@ -254,28 +254,16 @@ namespace Span
             if (Helpers.ViewDragDropHelper.FindOwningListView(grid) is ListViewBase owner)
                 UpdateDragAutoScroll(owner, e.GetPosition(owner));
 
-            // Prevent dropping onto self (check source paths)
-            if (Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths))
+            // Prevent dropping onto self or a child of a dragged folder.
+            // Works for both local (\) and remote (/) paths.
+            if (!IsDropTargetValid(e, targetFolder.Path))
             {
-                if (srcPaths.Any(p => p.Equals(targetFolder.Path, StringComparison.OrdinalIgnoreCase)))
-                {
-                    e.AcceptedOperation = DataPackageOperation.None;
-                    e.DragUIOverride.IsCaptionVisible = false;
-                    e.DragUIOverride.IsGlyphVisible = false;
-                    HideDragTooltip();
-                    e.Handled = true;
-                    return;
-                }
-                // Prevent dropping parent into child
-                if (srcPaths.Any(p => targetFolder.Path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)))
-                {
-                    e.AcceptedOperation = DataPackageOperation.None;
-                    e.DragUIOverride.IsCaptionVisible = false;
-                    e.DragUIOverride.IsGlyphVisible = false;
-                    HideDragTooltip();
-                    e.Handled = true;
-                    return;
-                }
+                e.AcceptedOperation = DataPackageOperation.None;
+                e.DragUIOverride.IsCaptionVisible = false;
+                e.DragUIOverride.IsGlyphVisible = false;
+                HideDragTooltip();
+                e.Handled = true;
+                return;
             }
 
             var mode = ResolveDragDropMode(e, targetFolder.Path);
@@ -436,7 +424,7 @@ namespace Span
             bool isCrossPane = false;
             if (Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths))
             {
-                isSameFolder = srcPaths.All(p => System.IO.Path.GetDirectoryName(p)?.Equals(folderVm.Path, StringComparison.OrdinalIgnoreCase) == true);
+                isSameFolder = IsSameFolderPath(srcPaths, folderVm.Path);
             }
             if (Helpers.OutboundFileDragHelper.TryGetSourcePane(e.DataView, out var srcPane))
             {
@@ -556,6 +544,26 @@ namespace Span
 
             if (sources != null)
             {
+                bool destRemote = FileSystemRouter.IsRemotePath(destFolder);
+                bool anyRemote = sources.Any(FileSystemRouter.IsRemotePath);
+
+                if (destRemote || anyRemote)
+                {
+                    // 같은 원격 서버 안에서의 이동은 Explorer의 같은 드라이브 이동과 동일하게
+                    // Move, 서버가 다르거나 로컬↔원격이면 안전하게 Copy를 기본값으로 한다.
+                    bool allRemote = sources.All(FileSystemRouter.IsRemotePath);
+                    if (destRemote && allRemote &&
+                        string.Equals(
+                            FileSystemRouter.GetUriPrefix(sources[0]),
+                            FileSystemRouter.GetUriPrefix(destFolder),
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        return DragDropMode.Move;
+                    }
+
+                    return DragDropMode.Copy;
+                }
+
                 var srcRoot = System.IO.Path.GetPathRoot(sources[0]);
                 var destRoot = System.IO.Path.GetPathRoot(destFolder);
                 if (!string.IsNullOrEmpty(srcRoot) && !string.IsNullOrEmpty(destRoot)
@@ -589,10 +597,19 @@ namespace Span
         {
             if (!Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths))
                 return true;
-            var dest = destFolder.TrimEnd('\\');
-            return !srcPaths.Any(p =>
-                p.TrimEnd('\\').Equals(dest, StringComparison.OrdinalIgnoreCase) ||
-                destFolder.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+
+            string dest = NormalizePathForComparison(destFolder);
+            return !srcPaths.Any(p => IsInvalidDropTargetPath(p, destFolder));
+        }
+
+        /// <summary>자기 자신이거나, 드래그한 폴더의 하위 폴더로 드롭하는 경우.</summary>
+        private static bool IsInvalidDropTargetPath(string sourcePath, string destFolder)
+        {
+            string source = NormalizePathForComparison(sourcePath);
+            string dest = NormalizePathForComparison(destFolder);
+            return dest.Equals(source, StringComparison.OrdinalIgnoreCase) ||
+                   dest.StartsWith(source + "/", StringComparison.OrdinalIgnoreCase) ||
+                   dest.StartsWith(source + "\\", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>All dragged items already live in destFolder, so a Move would be a no-op.</summary>
@@ -600,9 +617,41 @@ namespace Span
         {
             if (!Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths) || srcPaths.Count == 0)
                 return false;
-            var dest = destFolder.TrimEnd('\\');
-            return srcPaths.All(p => string.Equals(
-                System.IO.Path.GetDirectoryName(p)?.TrimEnd('\\'), dest, StringComparison.OrdinalIgnoreCase));
+
+            return IsSameFolderPath(srcPaths, destFolder);
+        }
+
+        private static bool IsSameFolderPath(IEnumerable<string> sourcePaths, string destFolder)
+        {
+            string dest = NormalizePathForComparison(destFolder);
+            return sourcePaths.All(p =>
+                string.Equals(
+                    NormalizePathForComparison(GetParentPathForComparison(p) ?? string.Empty),
+                    dest,
+                    StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>로컬(\)과 원격(/) 경로를 같은 규칙으로 비교하기 위한 정규화.</summary>
+        private static string NormalizePathForComparison(string path)
+            => path.TrimEnd('\\', '/');
+
+        private static string? GetParentPathForComparison(string path)
+        {
+            string trimmed = NormalizePathForComparison(path);
+            if (trimmed.Length == 0) return null;
+
+            if (FileSystemRouter.IsRemotePath(trimmed))
+            {
+                int schemeEnd = trimmed.IndexOf("://", StringComparison.Ordinal);
+                if (schemeEnd < 0) return null;
+
+                int slash = trimmed.LastIndexOf('/');
+                // "sftp://host"에서 더 올라갈 폴더가 없는 경우.
+                if (slash <= schemeEnd + 3) return null;
+                return trimmed[..slash];
+            }
+
+            return System.IO.Path.GetDirectoryName(trimmed);
         }
 
         /// <summary>
@@ -1120,8 +1169,7 @@ namespace Span
             // Early check: if the destination is one of the selected/dragged items, warn and block.
             // e.g., selecting 24 folders and dropping into one of them is almost certainly a mistake.
             if (mode == DragDropMode.Move &&
-                sourcePaths.Any(p => p.Equals(destFolder, StringComparison.OrdinalIgnoreCase) ||
-                                     destFolder.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)))
+                sourcePaths.Any(p => IsInvalidDropTargetPath(p, destFolder)))
             {
                 var destName = System.IO.Path.GetFileName(destFolder);
                 var loc = App.Current.Services.GetRequiredService<Services.LocalizationService>();
@@ -1132,15 +1180,17 @@ namespace Span
 
             // Validate: don't drop onto itself or into child
             sourcePaths = sourcePaths.Where(p =>
-                !p.Equals(destFolder, StringComparison.OrdinalIgnoreCase) &&
-                !destFolder.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)
+                !IsInvalidDropTargetPath(p, destFolder)
             ).ToList();
 
             // Safety net: filter out same-folder Move (items already in destFolder)
             if (mode == DragDropMode.Move)
             {
                 sourcePaths = sourcePaths.Where(p =>
-                    !string.Equals(System.IO.Path.GetDirectoryName(p), destFolder, StringComparison.OrdinalIgnoreCase)
+                    !string.Equals(
+                        NormalizePathForComparison(GetParentPathForComparison(p) ?? string.Empty),
+                        NormalizePathForComparison(destFolder),
+                        StringComparison.OrdinalIgnoreCase)
                 ).ToList();
             }
 
@@ -1228,7 +1278,7 @@ namespace Span
             if (isMove)
             {
                 var sourceFolders = sourcePaths
-                    .Select(p => System.IO.Path.GetDirectoryName(p))
+                    .Select(GetParentPathForComparison)
                     .Where(d => !string.IsNullOrEmpty(d))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
@@ -1360,8 +1410,7 @@ namespace Span
             if (isInternalDrag && sourcePane == targetPane
                 && Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths2))
             {
-                isSameFolder = srcPaths2.All(p =>
-                    System.IO.Path.GetDirectoryName(p)?.Equals(destFolder, StringComparison.OrdinalIgnoreCase) == true);
+                isSameFolder = IsSameFolderPath(srcPaths2, destFolder);
             }
             if (isSameFolder && mode == DragDropMode.Move)
             {
@@ -1824,7 +1873,11 @@ namespace Span
 
             if (columnIndex < 0 || columnIndex >= columns.Count) return;
 
-            double fittedWidth = MeasureColumnContentWidth(columns[columnIndex]);
+            // 마지막(가장 안쪽) 컬럼은 너무 좁아지지 않도록 기본 폭을 최소값으로 둔다.
+            double minWidth = columnIndex == columns.Count - 1
+                ? FontScaleService.Instance.MillerColumnWidth
+                : 120;
+            double fittedWidth = MeasureColumnContentWidth(columns[columnIndex], minWidth);
             parentGrid.Width = fittedWidth;
 
             // Check if Ctrl is held: apply to all columns
@@ -1850,7 +1903,7 @@ namespace Span
         /// Estimates text width from item display names plus icon/padding/chevron.
         /// Returns clamped width between 120 and 600 pixels.
         /// </summary>
-        private double MeasureColumnContentWidth(FolderViewModel column)
+        private double MeasureColumnContentWidth(FolderViewModel column, double minWidth = 120)
         {
             const double iconWidth = 16;
             const double iconMargin = 12;
@@ -1859,7 +1912,6 @@ namespace Span
             const double countBadgeExtra = 30;    // child count text badge
             const double gripWidth = 4;           // resize grip
             const double scrollBarBuffer = 8;     // scrollbar safety margin
-            const double minWidth = 120;
             const double maxWidth = 600;
 
             double maxItemWidth = 0;
@@ -1942,9 +1994,13 @@ namespace Span
             var control = GetActiveMillerColumnsControl();
             var columns = ViewModel.ActiveExplorer.Columns;
 
+            double normalWidth = FontScaleService.Instance.MillerColumnWidth;
+
             for (int i = 0; i < columns.Count; i++)
             {
-                double fittedWidth = MeasureColumnContentWidth(columns[i]);
+                // 부모 컬럼은 내용에 맞게, 가장 안쪽 컬럼은 최소 '정상 폭'을 유지한다.
+                double minWidth = i == columns.Count - 1 ? normalWidth : 120;
+                double fittedWidth = MeasureColumnContentWidth(columns[i], minWidth);
                 var container = control.ContainerFromIndex(i) as ContentPresenter;
                 if (container == null) continue;
                 var grid = VisualTreeHelpers.FindChild<Grid>(container);
@@ -1960,6 +2016,55 @@ namespace Span
             var scrollViewer = GetActiveMillerScrollViewer();
             scrollViewer.InvalidateMeasure();
             scrollViewer.UpdateLayout();
+        }
+
+        /// <summary>
+        /// 컬럼 추가/제거 후 모든 실현된 컬럼 폭을 다시 계산한다.
+        /// 이전의 가장 안쪽 컬럼이 부모가 되면 내용에 맞게 줄어들고,
+        /// 새 가장 안쪽 컬럼은 최소 정상 폭을 유지한다.
+        /// </summary>
+        private void NormalizeAutoFitColumns(ExplorerViewModel? explorer, ItemsControl? control)
+        {
+            if (!_settings.AutoFitColumnWidth || explorer == null || control == null) return;
+
+            var columns = explorer.Columns;
+            if (columns.Count == 0) return;
+
+            double normalWidth = FontScaleService.Instance.MillerColumnWidth;
+
+            for (int i = 0; i < columns.Count; i++)
+            {
+                var container = control.ContainerFromIndex(i) as ContentPresenter;
+                if (container == null) continue;
+
+                var grid = VisualTreeHelpers.FindChild<Grid>(container);
+                if (grid == null) continue;
+
+                double minWidth = i == columns.Count - 1 ? normalWidth : 120;
+                grid.Width = MeasureColumnContentWidth(columns[i], minWidth);
+            }
+
+            control.InvalidateMeasure();
+            control.UpdateLayout();
+
+            var scrollViewer = explorer == ViewModel.RightExplorer && ViewModel.IsSplitViewEnabled
+                ? MillerScrollViewerRight
+                : GetLeftMillerScrollViewer();
+            scrollViewer?.InvalidateMeasure();
+            scrollViewer?.UpdateLayout();
+        }
+
+        private void ScheduleAutoFitNormalization(ExplorerViewModel? explorer, ItemsControl? control)
+        {
+            if (!_settings.AutoFitColumnWidth || explorer == null || control == null) return;
+
+            DispatcherQueue.TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () =>
+                {
+                    if (_isClosed) return;
+                    NormalizeAutoFitColumns(explorer, control);
+                });
         }
 
         /// <summary>
@@ -2037,7 +2142,7 @@ namespace Span
             bool isSameFolder = false;
             bool isCrossPane = false;
             if (Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths))
-                isSameFolder = srcPaths.All(p => System.IO.Path.GetDirectoryName(p)?.Equals(destFolderPath, StringComparison.OrdinalIgnoreCase) == true);
+                isSameFolder = IsSameFolderPath(srcPaths, destFolderPath);
             if (Helpers.OutboundFileDragHelper.TryGetSourcePane(e.DataView, out var srcPane))
                 isCrossPane = srcPane != (isRightPane ? "Right" : "Left");
 
@@ -2093,22 +2198,12 @@ namespace Span
             if (Helpers.ViewDragDropHelper.FindOwningListView(grid) is ListViewBase owner)
                 UpdateDragAutoScroll(owner, e.GetPosition(owner));
 
-            // Self-drop check: 대상 폴더 자체를 대상으로 드롭 차단
-            if (Helpers.OutboundFileDragHelper.TryGetSourcePaths(e.DataView, out var srcPaths))
+            // Self-drop / parent-into-child check (local and remote paths).
+            if (!IsDropTargetValid(e, folderVm.Path))
             {
-                if (srcPaths.Any(p => p.Equals(folderVm.Path, StringComparison.OrdinalIgnoreCase)))
-                {
-                    e.AcceptedOperation = DataPackageOperation.None;
-                    e.Handled = true;
-                    return;
-                }
-                // Parent-into-child check: 부모를 자식 폴더로 이동 차단
-                if (srcPaths.Any(p => folderVm.Path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)))
-                {
-                    e.AcceptedOperation = DataPackageOperation.None;
-                    e.Handled = true;
-                    return;
-                }
+                e.AcceptedOperation = DataPackageOperation.None;
+                e.Handled = true;
+                return;
             }
 
             var mode = ResolveDragDropMode(e, folderVm.Path);

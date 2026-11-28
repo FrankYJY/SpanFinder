@@ -1734,6 +1734,54 @@
                                 </Grid>
                             </Border>
 
+                            <!-- Remote Edit Auto-Upload (Xftp Direct Edit equivalent) -->
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE898;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="RemoteEditAutoUploadLabel" Text="원격 파일 편집 내용 자동 업로드" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="RemoteEditAutoUploadDesc" Text="로컬 앱에서 연 원격 파일을 저장하면 서버로 자동 업로드합니다" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="RemoteEditAutoUploadToggle" Grid.Column="2" VerticalAlignment="Center" IsOn="True" OnContent="" OffContent="" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Remote transfer concurrency -->
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE896;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="RemoteTransferConcurrencyLabel" Text="동시 전송 수" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="RemoteTransferConcurrencyDesc" Text="서로 다른 서버로의 전송을 동시에 실행합니다 (1~8)" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="RemoteTransferConcurrencyCombo" Grid.Column="2"
+                                              Width="72" VerticalAlignment="Center" SelectedIndex="1">
+                                        <ComboBoxItem Content="1" />
+                                        <ComboBoxItem Content="2" />
+                                        <ComboBoxItem Content="3" />
+                                        <ComboBoxItem Content="4" />
+                                        <ComboBoxItem Content="5" />
+                                        <ComboBoxItem Content="6" />
+                                        <ComboBoxItem Content="7" />
+                                        <ComboBoxItem Content="8" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+
                             <!-- Windows Shell Extras -->
                             <Border Style="{StaticResource SettingsCardBorder}">
                                 <Grid>

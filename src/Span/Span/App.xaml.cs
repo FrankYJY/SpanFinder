@@ -507,6 +507,9 @@ namespace Span
                 router.RegisterProvider(sp.GetRequiredService<Services.ArchiveProvider>());
                 return router;
             });
+            services.AddSingleton<Services.RemoteFileOpenService>();
+            services.AddSingleton<Services.RemoteTransferQueueService>();
+            services.AddSingleton<Services.FolderSyncService>();
 
             // ViewModel 등록
             services.AddTransient<MainViewModel>();

@@ -93,12 +93,14 @@ public sealed partial class FileConflictDialog : ContentDialog
 
     private void LocalizeUI()
     {
-        Title = _loc.Get("FileAlreadyExists");
+        bool folderConflict = ViewModel.SourceIsDirectory || ViewModel.DestinationIsDirectory;
+
+        Title = _loc.Get(folderConflict ? "FolderAlreadyExists" : "FileAlreadyExists");
         PrimaryButtonText = _loc.Get("OK");
         CloseButtonText = _loc.Get("Cancel");
-        ConflictMessageRun.Text = _loc.Get("FileConflictMessage");
-        SourceFileHeader.Text = _loc.Get("SourceFile");
-        ExistingFileHeader.Text = _loc.Get("ExistingFile");
+        ConflictMessageRun.Text = _loc.Get(folderConflict ? "FolderConflictMessage" : "FileConflictMessage");
+        SourceFileHeader.Text = _loc.Get(ViewModel.SourceIsDirectory ? "SourceFolder" : "SourceFile");
+        ExistingFileHeader.Text = _loc.Get(ViewModel.DestinationIsDirectory ? "ExistingFolder" : "ExistingFile");
         SourceSizeLabel.Text = _loc.Get("FileSize");
         SourceModifiedLabel.Text = _loc.Get("FileModified");
         DestSizeLabel.Text = _loc.Get("FileSize");
@@ -111,10 +113,29 @@ public sealed partial class FileConflictDialog : ContentDialog
         SkipText.Text = _loc.Get("SkipFile");
         SkipDesc.Text = _loc.Get("SkipFileDesc");
         ApplyToAllCheckbox.Content = _loc.Get("ApplyToAllConflicts");
+        // 파일별 충돌 프롬프트에서는 사용자가 "모두 적용"을 선택/해제할 수 있다.
+        // 기존 일괄 프롬프트(로컬 작업)는 엔진이 파일별 질문을 지원하지 않아 고정한다.
+        ApplyToAllCheckbox.IsChecked = ViewModel.CanChooseApplyToAll
+            ? ViewModel.ApplyToAll
+            : true;
+        ApplyToAllCheckbox.IsEnabled = ViewModel.CanChooseApplyToAll;
+    }
+
+    /// <summary>사용자가 이번 선택을 남은 모든 충돌에 적용하기로 했는지.</summary>
+    public bool ApplyToAllChecked => ApplyToAllCheckbox.IsChecked == true;
+
+    public string FormatItemSize(long bytes, bool isDirectory)
+    {
+        if (isDirectory)
+            return _loc.Get("FileType_Folder") ?? "Folder";
+
+        return FormatFileSize(bytes);
     }
 
     public string FormatFileSize(long bytes)
     {
+        if (bytes < 0)
+            return "—";
         if (bytes < 1024)
             return $"{bytes} B";
         if (bytes < 1024 * 1024)
@@ -126,6 +147,9 @@ public sealed partial class FileConflictDialog : ContentDialog
 
     public string FormatDateTime(DateTime dateTime)
     {
+        if (dateTime == default || dateTime.Year < 1601)
+            return "—";
+
         return dateTime.ToString("yyyy-MM-dd HH:mm:ss");
     }
 }

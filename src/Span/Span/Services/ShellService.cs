@@ -12,6 +12,21 @@ namespace Span.Services
     /// </summary>
     public class ShellService : IShellService
     {
+        private readonly RemoteFileOpenService _remoteFileOpenService;
+
+        public ShellService(RemoteFileOpenService remoteFileOpenService)
+        {
+            _remoteFileOpenService = remoteFileOpenService
+                ?? throw new ArgumentNullException(nameof(remoteFileOpenService));
+
+            // 원격 파일 자동 업로드 결과를 UI 레이어로 전달한다.
+            _remoteFileOpenService.RemoteEditUploaded += name => RemoteFileUploaded?.Invoke(name);
+            _remoteFileOpenService.RemoteEditUploadFailed += (name, error) =>
+                RemoteFileUploadFailed?.Invoke(name, error);
+            _remoteFileOpenService.RemoteEditConflictDetected += (name, uri) =>
+                RemoteEditConflictDetected?.Invoke(name, uri);
+        }
+
         /// <summary>
         /// Fired just before a file is opened, with the file name as argument.
         /// Subscribe to show immediate UI feedback (e.g. toast notification).
@@ -19,9 +34,31 @@ namespace Span.Services
         public event Action<string>? FileOpening;
 
         /// <summary>
+        /// Fired when opening a file fails after the initial action (e.g. a remote
+        /// download or the ShellExecute hand-off). The argument is a display message.
+        /// </summary>
+        public event Action<string>? FileOpenFailed;
+
+        /// <summary>원격 파일의 로컬 수정 내용이 서버로 업로드되면 발생. 인자는 표시 이름.</summary>
+        public event Action<string>? RemoteFileUploaded;
+
+        /// <summary>원격 파일 자동 업로드 실패 시 발생. 인자는 (표시 이름, 오류 메시지).</summary>
+        public event Action<string, string>? RemoteFileUploadFailed;
+
+        /// <summary>원격 파일이 외부에서 변경되어 자동 업로드를 건너뛸 때 발생. 인자는 (표시 이름, 원격 URI).</summary>
+        public event Action<string, string>? RemoteEditConflictDetected;
+
+        /// <summary>사용자가 원격 변경을 확인하고 덮어쓰기를 선택했을 때 호출한다.</summary>
+        public Task<bool> ForceUploadRemoteEditAsync(string remoteUri)
+            => _remoteFileOpenService.ForceUploadAsync(remoteUri);
+
+        /// <summary>
         /// Open a file with its default application using Win32 ShellExecute.
         /// Faster than WinRT Launcher.LaunchUriAsync — no URI parsing overhead,
         /// and handles ISO/disc images, executables, and all file types natively.
+        ///
+        /// Remote files are first downloaded to a local temp file: ShellExecute cannot
+        /// open an sftp:// URI (Windows would ask which app should handle the link).
         /// </summary>
         public void OpenFile(string filePath)
         {
@@ -29,8 +66,15 @@ namespace Span.Services
             {
                 if (string.IsNullOrWhiteSpace(filePath)) return;
 
-                var fileName = System.IO.Path.GetFileName(filePath);
+                var fileName = GetDisplayFileName(filePath);
                 FileOpening?.Invoke(fileName);
+
+                if (FileSystemRouter.IsRemotePath(filePath))
+                {
+                    Helpers.TaskExtensions.FireAndForget(
+                        OpenRemoteFileAsync(filePath), "ShellService.OpenRemoteFile");
+                    return;
+                }
 
                 Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
             }
@@ -38,6 +82,39 @@ namespace Span.Services
             {
                 Helpers.DebugLogger.Log($"[ShellService] OpenFile error: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Downloads a remote file to a local temp file, then hands that local file
+        /// to ShellExecute so the user's default app (browser, editor, viewer, ...) opens it.
+        /// </summary>
+        private async Task OpenRemoteFileAsync(string remoteUri)
+        {
+            try
+            {
+                var localPath = await _remoteFileOpenService.DownloadToTempAsync(remoteUri);
+                Process.Start(new ProcessStartInfo(localPath) { UseShellExecute = true });
+                Helpers.DebugLogger.Log($"[ShellService] Opened remote file: {remoteUri}");
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[ShellService] OpenRemoteFile error ({remoteUri}): {ex.Message}");
+                FileOpenFailed?.Invoke(ex.Message);
+            }
+        }
+
+        private static string GetDisplayFileName(string filePath)
+        {
+            if (FileSystemRouter.IsRemotePath(filePath)
+                && Uri.TryCreate(filePath, UriKind.Absolute, out var uri))
+            {
+                var path = uri.AbsolutePath.TrimEnd('/');
+                var slash = path.LastIndexOf('/');
+                var name = slash >= 0 ? path[(slash + 1)..] : path;
+                return string.IsNullOrEmpty(name) ? filePath : Uri.UnescapeDataString(name);
+            }
+
+            return System.IO.Path.GetFileName(filePath);
         }
 
         /// <summary>
@@ -92,9 +169,18 @@ namespace Span.Services
 
         public async Task OpenWithAsync(string filePath)
         {
+            bool isRemote = FileSystemRouter.IsRemotePath(filePath);
             try
             {
-                var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(filePath);
+                string localPath = filePath;
+
+                if (isRemote)
+                {
+                    FileOpening?.Invoke(GetDisplayFileName(filePath));
+                    localPath = await _remoteFileOpenService.DownloadToTempAsync(filePath);
+                }
+
+                var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(localPath);
                 var options = new Windows.System.LauncherOptions
                 {
                     DisplayApplicationPicker = true
@@ -104,6 +190,8 @@ namespace Span.Services
             catch (Exception ex)
             {
                 Helpers.DebugLogger.Log($"[ShellService] OpenWith error: {ex.Message}");
+                if (isRemote)
+                    FileOpenFailed?.Invoke(ex.Message);
             }
         }
 

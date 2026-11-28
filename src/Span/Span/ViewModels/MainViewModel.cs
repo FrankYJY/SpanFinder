@@ -177,6 +177,7 @@ namespace Span.ViewModels
         private readonly FileOperationHistory _operationHistory;
         private readonly FileOperationProgressViewModel _progressViewModel;
         private readonly FileOperationManager _fileOperationManager;
+        private readonly RemoteTransferQueueService _remoteTransferQueue;
         private readonly System.Threading.CancellationTokenSource _shutdownCts = new();
         private bool _isCleaningUp = false;
         private Services.CloudStorageProviderService? _cloudStorageProvider;
@@ -186,6 +187,9 @@ namespace Span.ViewModels
         private Action<string, object?>? _settingChangedHandler;
         private System.ComponentModel.PropertyChangedEventHandler? _rightExplorerPropertyChangedHandler;
         private NotifyCollectionChangedEventHandler? _savedConnectionsCollectionChangedHandler;
+        private Action<RemoteTransferBatch, OperationResult>? _transferBatchCompletedHandler;
+        private Microsoft.UI.Dispatching.DispatcherQueue? _transferDispatcher;
+        private Task _savedConnectionsLoadTask = Task.CompletedTask;
 
         [ObservableProperty]
         private bool _canUndo = false;
@@ -266,6 +270,17 @@ namespace Span.ViewModels
             _progressViewModel = new FileOperationProgressViewModel();
             _fileOperationManager = App.Current.Services.GetRequiredService<FileOperationManager>();
             _progressViewModel.OperationManager = _fileOperationManager;
+            _remoteTransferQueue = App.Current.Services.GetRequiredService<RemoteTransferQueueService>();
+
+            // 재시작 후 복원/재시도한 배치나 호출자가 콜백을 주지 않은 배치는
+            // 완료 시 UI를 새로고침하고 사용자에게 알린다.
+            var transferDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            if (transferDispatcher != null)
+            {
+                _transferDispatcher = transferDispatcher;
+                _transferBatchCompletedHandler = OnTransferBatchCompleted;
+                _remoteTransferQueue.BatchCompleted += _transferBatchCompletedHandler;
+            }
 
             // Apply UndoHistorySize setting
             var settings = App.Current.Services.GetRequiredService<Services.SettingsService>();
@@ -563,7 +578,7 @@ namespace Span.ViewModels
             _ = LoadDrivesAsync();
             LoadFavorites();
             LoadRecentFolders();
-            _ = LoadSavedConnectionsAsync();
+            _savedConnectionsLoadTask = LoadSavedConnectionsAsync();
             _ = RefreshRecycleBinInfoAsync();
 
             // Load ViewMode preference (includes split state)
@@ -800,6 +815,17 @@ namespace Span.ViewModels
         /// <summary>
         /// Cleanup resources when app is closing
         /// </summary>
+        private void OnTransferBatchCompleted(
+            RemoteTransferBatch batch,
+            OperationResult result)
+        {
+            _transferDispatcher?.TryEnqueue(() =>
+            {
+                _ = ApplyRemoteTransferCompletionAsync(
+                    batch, result, targetColumnIndex: null);
+            });
+        }
+
         public void Cleanup()
         {
             try
@@ -851,6 +877,16 @@ namespace Span.ViewModels
                     }
                     catch (Exception ex) { Helpers.DebugLogger.Log($"[MainViewModel] Cleanup: ConnectionsChanged unsubscribe failed: {ex.Message}"); }
                     _savedConnectionsCollectionChangedHandler = null;
+                }
+
+                if (_transferBatchCompletedHandler != null)
+                {
+                    try
+                    {
+                        _remoteTransferQueue.BatchCompleted -= _transferBatchCompletedHandler;
+                    }
+                    catch (Exception ex) { Helpers.DebugLogger.Log($"[MainViewModel] Cleanup: BatchCompleted unsubscribe failed: {ex.Message}"); }
+                    _transferBatchCompletedHandler = null;
                 }
 
                 // MUST set before clearing collections to prevent
@@ -1220,6 +1256,9 @@ namespace Span.ViewModels
         #endregion
 
         #region Saved Connections
+
+        /// <summary>세션 복원 시 저장된 연결 목록이 로드될 때까지 기다린다.</summary>
+        public Task EnsureSavedConnectionsLoadedAsync() => _savedConnectionsLoadTask;
 
         private async Task LoadSavedConnectionsAsync()
         {

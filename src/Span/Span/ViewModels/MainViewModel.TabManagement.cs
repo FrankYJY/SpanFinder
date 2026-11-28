@@ -405,6 +405,26 @@ namespace Span.ViewModels
 
             try
             {
+                if (FileSystemRouter.IsRemotePath(tab.Path))
+                {
+                    // 저장된 세션의 원격 탭은 자격 증명이 저장된 연결이면 자동 재접속한다.
+                    bool connected = RemoteSessionRestorer != null &&
+                                     await RemoteSessionRestorer(tab.Path);
+                    if (connected)
+                    {
+                        await tab.Explorer.NavigateToPath(tab.Path);
+                        Helpers.DebugLogger.Log(
+                            $"[MainViewModel] Restored remote tab: {tab.Path}");
+                        return;
+                    }
+
+                    Helpers.DebugLogger.Log(
+                        $"[MainViewModel] Remote tab could not reconnect: {tab.Path}");
+                    tab.Path = "";
+                    tab.ViewMode = ViewMode.Home;
+                    return;
+                }
+
                 if (System.IO.Directory.Exists(tab.Path))
                 {
                     await tab.Explorer.NavigateToPath(tab.Path);
@@ -423,6 +443,12 @@ namespace Span.ViewModels
                 tab.ViewMode = ViewMode.Home;
             }
         }
+
+        /// <summary>
+        /// 세션 복원 시 원격 경로에 자동 재접속하는 훅. MainWindow가 저장된 연결/자격 증명을
+        /// 사용해 구현하며, null이면 원격 탭은 홈으로 대체된다.
+        /// </summary>
+        public Func<string, Task<bool>>? RemoteSessionRestorer { get; set; }
 
         /// <summary>
         /// SwitchToTab에서 PropertyChanged를 우회한 후, XAML x:Bind가 필요로 하는
@@ -776,7 +802,7 @@ namespace Span.ViewModels
                 var settings = Windows.Storage.ApplicationData.Current.LocalSettings;
                 if (settings.Values.TryGetValue("RightPanePath", out var savedPath) && savedPath is string path)
                 {
-                    if (System.IO.Directory.Exists(path))
+                    if (System.IO.Directory.Exists(path) || FileSystemRouter.IsRemotePath(path))
                         return path;
                 }
             }

@@ -10,6 +10,7 @@ using System;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Threading;
+using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Span
@@ -46,6 +47,22 @@ namespace Span
             if (ViewModel.IsSplitViewEnabled && ViewModel.ActivePane == ActivePane.Right)
                 return MillerScrollViewerRight;
             // 활성 탭의 ScrollViewer 반환
+            if (_activeMillerTabId != null && _tabMillerPanels.TryGetValue(_activeMillerTabId, out var panel))
+                return panel.scroller;
+            return MillerScrollViewer;
+        }
+
+        /// <summary>활성 탭의 왼쪽 Miller 컨트롤 (분할 뷰에서 오른쪽이 활성이어도 왼쪽 기준).</summary>
+        private ItemsControl GetLeftMillerColumnsControl()
+        {
+            if (_activeMillerTabId != null && _tabMillerPanels.TryGetValue(_activeMillerTabId, out var panel))
+                return panel.items;
+            return MillerColumnsControl;
+        }
+
+        /// <summary>활성 탭의 왼쪽 Miller ScrollViewer.</summary>
+        private ScrollViewer GetLeftMillerScrollViewer()
+        {
             if (_activeMillerTabId != null && _tabMillerPanels.TryGetValue(_activeMillerTabId, out var panel))
                 return panel.scroller;
             return MillerScrollViewer;
@@ -582,7 +599,24 @@ namespace Span
         /// </summary>
         private void NavigateRightPaneToRealPath()
         {
+            _ = NavigateRightPaneToRealPathAsync();
+        }
+
+        private async Task NavigateRightPaneToRealPathAsync()
+        {
             var path = ViewModel.GetRightPaneInitialPath();
+
+            if (FileSystemRouter.IsRemotePath(path))
+            {
+                bool connected = await TryAutoConnectSavedRemoteAsync(path);
+                if (!connected)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[MainWindow] Right pane remote restore failed: {path}");
+                    path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                }
+            }
+
             var name = System.IO.Path.GetFileName(path);
             if (string.IsNullOrEmpty(name))
                 name = path; // Drive root like "C:\"

@@ -92,6 +92,9 @@ namespace Span
         // Prevents DispatcherQueue callbacks and async methods from accessing
         // disposed UI after OnClosed has started teardown
         private bool _isClosed = false;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>
+            _remoteAutoConnectGates = new(StringComparer.OrdinalIgnoreCase);
+        private bool _remoteEditConflictDialogOpen;
         internal bool IsClosed => _isClosed;
 
         /// <summary>
@@ -510,10 +513,19 @@ namespace Span
             // Subscribe to file open events for toast feedback
             var shellService = App.Current.Services.GetRequiredService<ShellService>();
             shellService.FileOpening += OnShellFileOpening;
+            shellService.FileOpenFailed += OnShellFileOpenFailed;
+            shellService.RemoteFileUploaded += OnRemoteFileUploaded;
+            shellService.RemoteFileUploadFailed += OnRemoteFileUploadFailed;
+            shellService.RemoteEditConflictDetected += OnRemoteEditConflictDetected;
 
             // Wire up file operation progress panel
             var fileOpManager = App.Current.Services.GetRequiredService<Services.FileOperationManager>();
             FileOpProgressControl.SetOperationManager(fileOpManager);
+
+            var transferQueue = App.Current.Services.GetRequiredService<Services.RemoteTransferQueueService>();
+            transferQueue.ConnectionRestorer = TryAutoConnectSavedRemoteAsync;
+            transferQueue.ConflictPrompt = PromptTransferConflictAsync;
+            FileOpProgressControl.SetTransferQueueService(transferQueue);
 
             // File Shelf initialization
             InitializeShelf();
@@ -948,6 +960,7 @@ namespace Span
 
                     // ── Normal startup: restore session tabs ──
                     RestorePreviewState();
+                    ViewModel.RemoteSessionRestorer = TryAutoConnectSavedRemoteAsync;
                     ViewModel.LoadTabsFromSettings();
 
                     if (ViewModel.IsSplitViewEnabled)
@@ -1394,6 +1407,15 @@ namespace Span
                 // STEP 0: Block all queued DispatcherQueue callbacks and async continuations
                 _isClosed = true;
 
+                // 미완료 전송 큐를 기록해 다음 실행에서 이어받을 수 있게 한다.
+                try
+                {
+                    App.Current.Services
+                        .GetRequiredService<Services.RemoteTransferQueueService>()
+                        .FlushPersistence();
+                }
+                catch { }
+
                 // STEP 0.1: 드래그 타이머 즉시 중지 (타이머 콜백이 teardown 중 UI 접근 방지)
                 try { _tearOffDragTimer?.Stop(); _tearOffDragTimer = null; } catch { }
 
@@ -1439,6 +1461,10 @@ namespace Span
                 {
                     var shellService = App.Current.Services.GetRequiredService<ShellService>();
                     shellService.FileOpening -= OnShellFileOpening;
+                    shellService.FileOpenFailed -= OnShellFileOpenFailed;
+                    shellService.RemoteFileUploaded -= OnRemoteFileUploaded;
+                    shellService.RemoteFileUploadFailed -= OnRemoteFileUploadFailed;
+                    shellService.RemoteEditConflictDetected -= OnRemoteEditConflictDetected;
                 }
                 catch { }
 
@@ -1750,6 +1776,8 @@ namespace Span
                 Helpers.DebugLogger.Log($"[OnColumnsChanged] PrepareAndAnimateNewColumn for left");
                 PrepareAndAnimateNewColumn(GetActiveMillerColumnsControl());
             }
+
+            ScheduleAutoFitNormalization(ViewModel.LeftExplorer, GetLeftMillerColumnsControl());
         }
 
         /// <summary>
@@ -1810,6 +1838,8 @@ namespace Span
                 Helpers.DebugLogger.Log($"[OnRightColumnsChanged] PrepareAndAnimateNewColumn for right");
                 PrepareAndAnimateNewColumn(MillerColumnsControlRight);
             }
+
+            ScheduleAutoFitNormalization(ViewModel.RightExplorer, MillerColumnsControlRight);
         }
 
         // =================================================================
@@ -3488,6 +3518,8 @@ namespace Span
             TextBox? pathInput = null;
             TextBox? displayNameInput = null;
             CheckBox? saveCheckBox = null;
+            ComboBox? ftpsModeCombo = null;
+            Grid? ftpsModeRow = null;
             RadioButton? authPasswordRadio = null;
             RadioButton? authSshKeyRadio = null;
             StackPanel? sshKeyPanel = null;
@@ -3559,18 +3591,46 @@ namespace Span
 
                 dialogPanel.Children.Add(firstRow);
 
+                // FTPS 모드 (Explicit=21, Implicit=990)
+                ftpsModeCombo = new ComboBox
+                {
+                    ItemsSource = new[]
+                    {
+                        _loc.Get("FTPS_Explicit"),
+                        _loc.Get("FTPS_Implicit")
+                    },
+                    SelectedIndex = isEdit &&
+                                    existing!.FtpsMode == Models.FtpsEncryptionMode.Implicit
+                        ? 1 : 0,
+                    HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch
+                };
+                ftpsModeRow = MakeRow("FTPS_Mode", ftpsModeCombo);
+                ftpsModeRow.Visibility =
+                    (isEdit ? existing!.Protocol : Models.RemoteProtocol.SFTP) ==
+                    Models.RemoteProtocol.FTPS
+                        ? Microsoft.UI.Xaml.Visibility.Visible
+                        : Microsoft.UI.Xaml.Visibility.Collapsed;
+                dialogPanel.Children.Add(ftpsModeRow);
+
                 // 포트 자동 변경 (새 연결 모드에서만)
                 if (!isEdit)
                 {
                     protocolCombo.SelectionChanged += (s, args) =>
                     {
-                        portInput.Value = protocolCombo.SelectedIndex switch
+                        var selectedProtocol = (Models.RemoteProtocol)protocolCombo.SelectedIndex;
+                        var mode = ftpsModeCombo.SelectedIndex == 1
+                            ? Models.FtpsEncryptionMode.Implicit
+                            : Models.FtpsEncryptionMode.Explicit;
+                        portInput.Value = Models.ConnectionInfo.GetDefaultPort(selectedProtocol, mode);
+                    };
+
+                    ftpsModeCombo.SelectionChanged += (s, args) =>
+                    {
+                        if ((Models.RemoteProtocol)protocolCombo.SelectedIndex ==
+                            Models.RemoteProtocol.FTPS)
                         {
-                            0 => 22,   // SFTP
-                            1 => 21,   // FTP
-                            2 => 990,  // FTPS
-                            _ => 22
-                        };
+                            portInput.Value = ftpsModeCombo.SelectedIndex == 1 ? 990 : 21;
+                        }
                     };
                 }
 
@@ -3676,19 +3736,26 @@ namespace Span
                     sshKeyPanel.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                 };
 
-                // 프로토콜 변경 시 인증 방식 표시/숨김
-                if (!isEdit)
+                // 프로토콜 변경 시 인증 방식/FTPS 모드 표시/숨김
+                protocolCombo.SelectionChanged += (s, args) =>
                 {
-                    protocolCombo.SelectionChanged += (s, args) =>
+                    var selectedProtocol = (Models.RemoteProtocol)protocolCombo.SelectedIndex;
+                    ftpsModeRow.Visibility = selectedProtocol == Models.RemoteProtocol.FTPS
+                        ? Microsoft.UI.Xaml.Visibility.Visible
+                        : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+                    if (!isEdit)
                     {
-                        var isSftpNow = protocolCombo.SelectedIndex == 0;
-                        authMethodRow.Visibility = isSftpNow ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+                        var isSftpNow = selectedProtocol == Models.RemoteProtocol.SFTP;
+                        authMethodRow.Visibility = isSftpNow
+                            ? Microsoft.UI.Xaml.Visibility.Visible
+                            : Microsoft.UI.Xaml.Visibility.Collapsed;
                         if (!isSftpNow)
                         {
                             authPasswordRadio.IsChecked = true;
                         }
-                    };
-                }
+                    }
+                };
 
                 // 원격 경로
                 pathInput = new TextBox
@@ -3755,6 +3822,9 @@ namespace Span
             Models.ConnectionInfo? resultConnInfo = null;
             string? resultPassword = null;
             bool resultSaveChecked = false;
+            RemoteTrustChallenge? pendingTrustChallenge = null;
+            Models.ConnectionInfo? pendingTrustConnInfo = null;
+            string? pendingTrustCredential = null;
 
             // 편집 모드가 아닐 때: "연결" 클릭 시 다이얼로그 안에서 연결 시도
             if (!isEdit && !isSmbEdit)
@@ -3766,58 +3836,101 @@ namespace Span
                     {
                         errorText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
 
-                        if (string.IsNullOrWhiteSpace(hostInput!.Text))
-                        {
-                            errorText.Text = _loc.Get("Host");
-                            errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-                            args.Cancel = true;
-                            return;
-                        }
+                        Models.ConnectionInfo connInfo;
+                        string? credential;
 
-                        var protocol = (Models.RemoteProtocol)protocolCombo!.SelectedIndex;
-                        var isSshKeyAuth = authSshKeyRadio?.IsChecked == true && protocol == Models.RemoteProtocol.SFTP;
-                        var connInfo = new Models.ConnectionInfo
+                        bool reusePendingTrust =
+                            pendingTrustChallenge != null &&
+                            pendingTrustConnInfo != null &&
+                            string.Equals(hostInput?.Text.Trim(),
+                                pendingTrustConnInfo.Host, StringComparison.OrdinalIgnoreCase) &&
+                            (int)(portInput?.Value ?? 0) == pendingTrustConnInfo.Port;
+
+                        if (reusePendingTrust)
                         {
-                            Id = Guid.NewGuid().ToString("N"),
-                            DisplayName = !string.IsNullOrWhiteSpace(displayNameInput!.Text)
-                                ? displayNameInput.Text.Trim()
-                                : $"{hostInput.Text.Trim()}:{(int)portInput!.Value}",
-                            Protocol = protocol,
-                            Host = hostInput.Text.Trim(),
-                            Port = (int)portInput!.Value,
-                            Username = usernameInput!.Text.Trim(),
-                            AuthMethod = isSshKeyAuth ? Models.AuthMethod.SshKey : Models.AuthMethod.Password,
-                            SshKeyPath = isSshKeyAuth ? sshKeyPathInput?.Text.Trim() : null,
-                            RemotePath = string.IsNullOrWhiteSpace(pathInput!.Text) ? "/" : pathInput.Text.Trim(),
-                            LastConnected = DateTime.Now
-                        };
-                        var credential = isSshKeyAuth ? passphraseInput?.Password : passwordInput!.Password;
+                            ApplyTrust(pendingTrustConnInfo!, pendingTrustChallenge!);
+                            pendingTrustChallenge = null;
+                            connInfo = pendingTrustConnInfo!;
+                            credential = pendingTrustCredential;
+                        }
+                        else
+                        {
+                            pendingTrustChallenge = null;
+                            pendingTrustConnInfo = null;
+                            pendingTrustCredential = null;
+
+                            if (string.IsNullOrWhiteSpace(hostInput!.Text))
+                            {
+                                errorText.Text = _loc.Get("Host");
+                                errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                                args.Cancel = true;
+                                return;
+                            }
+
+                            var protocol = (Models.RemoteProtocol)protocolCombo!.SelectedIndex;
+                            var isSshKeyAuth = authSshKeyRadio?.IsChecked == true && protocol == Models.RemoteProtocol.SFTP;
+                            connInfo = new Models.ConnectionInfo
+                            {
+                                Id = Guid.NewGuid().ToString("N"),
+                                DisplayName = !string.IsNullOrWhiteSpace(displayNameInput!.Text)
+                                    ? displayNameInput.Text.Trim()
+                                    : $"{hostInput.Text.Trim()}:{(int)portInput!.Value}",
+                                Protocol = protocol,
+                                Host = hostInput.Text.Trim(),
+                                Port = (int)portInput!.Value,
+                                Username = usernameInput!.Text.Trim(),
+                                AuthMethod = isSshKeyAuth ? Models.AuthMethod.SshKey : Models.AuthMethod.Password,
+                                SshKeyPath = isSshKeyAuth ? sshKeyPathInput?.Text.Trim() : null,
+                                RemotePath = string.IsNullOrWhiteSpace(pathInput!.Text) ? "/" : pathInput.Text.Trim(),
+                                LastConnected = DateTime.Now,
+                                FtpsMode = ftpsModeCombo?.SelectedIndex == 1
+                                    ? Models.FtpsEncryptionMode.Implicit
+                                    : Models.FtpsEncryptionMode.Explicit
+                            };
+                            credential = isSshKeyAuth ? passphraseInput?.Password : passwordInput!.Password;
+                        }
 
                         // UI 상태: 연결 중
                         connectingRing.IsActive = true;
                         connectingRing.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                         dialog.IsPrimaryButtonEnabled = false;
 
-                        var (provider, error) = await TryConnectAsync(connInfo, credential);
+                        var attempt = await TryConnectAsync(connInfo, credential);
 
                         connectingRing.IsActive = false;
                         connectingRing.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
                         dialog.IsPrimaryButtonEnabled = true;
 
-                        if (error != null)
+                        if (attempt.TrustChallenge != null)
+                        {
+                            pendingTrustChallenge = attempt.TrustChallenge;
+                            pendingTrustConnInfo = connInfo;
+                            pendingTrustCredential = credential;
+                            errorText.Text = FormatTrustChallengeMessage(attempt.TrustChallenge);
+                            errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                            dialog.PrimaryButtonText = _loc.Get("Trust_Accept");
+                            args.Cancel = true;
+                            return;
+                        }
+
+                        dialog.PrimaryButtonText = _loc.Get("Connect");
+                        if (attempt.Error != null)
                         {
                             // 실패: 에러 표시 + 다이얼로그 유지
-                            errorText.Text = error;
+                            errorText.Text = attempt.Error;
                             errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                             args.Cancel = true;
                             return;
                         }
 
                         // 성공: 결과 저장 → 다이얼로그 닫힘 허용
-                        connectedProvider = provider;
+                        connectedProvider = attempt.Provider;
                         resultConnInfo = connInfo;
                         resultPassword = credential;
                         resultSaveChecked = saveCheckBox?.IsChecked == true;
+                        pendingTrustChallenge = null;
+                        pendingTrustConnInfo = null;
+                        pendingTrustCredential = null;
                     }
                     finally
                     {
@@ -3873,7 +3986,12 @@ namespace Span
                 AuthMethod = editIsSshKey ? Models.AuthMethod.SshKey : Models.AuthMethod.Password,
                 SshKeyPath = editIsSshKey ? sshKeyPathInput?.Text.Trim() : null,
                 RemotePath = string.IsNullOrWhiteSpace(pathInput!.Text) ? "/" : pathInput.Text.Trim(),
-                LastConnected = existing.LastConnected
+                LastConnected = existing.LastConnected,
+                FtpsMode = ftpsModeCombo?.SelectedIndex == 1
+                    ? Models.FtpsEncryptionMode.Implicit
+                    : Models.FtpsEncryptionMode.Explicit,
+                TrustedHostKeyFingerprint = existing.TrustedHostKeyFingerprint,
+                TrustedCertThumbprint = existing.TrustedCertThumbprint
             };
 
             var editCredential = editIsSshKey ? passphraseInput?.Password : passwordInput!.Password;
@@ -3915,7 +4033,10 @@ namespace Span
                     Host = host,
                     Port = port,
                     Username = username,
-                    RemotePath = remotePath
+                    RemotePath = remotePath,
+                    FtpsMode = port == 990
+                        ? Models.FtpsEncryptionMode.Implicit
+                        : Models.FtpsEncryptionMode.Explicit
                 };
 
                 var (result, connInfo, password, _, provider) = await ShowConnectionDialog(prefilled);
@@ -3945,18 +4066,26 @@ namespace Span
             await OnConnectionSuccess(connInfo, password, saveChecked, provider);
         }
 
+        private sealed record ConnectAttemptResult(
+            IFileSystemProvider? Provider,
+            string? Error,
+            RemoteTrustChallenge? TrustChallenge);
+
         /// <summary>
-        /// 원격 연결 시도. 성공 시 (provider, null) 반환, 실패 시 (null, 에러메시지) 반환.
+        /// 원격 연결 시도. 성공 시 provider, 신뢰 확인이 필요하면 challenge,
+        /// 그 외 실패는 error를 반환한다.
         /// </summary>
-        private async Task<(IFileSystemProvider? provider, string? error)> TryConnectAsync(Models.ConnectionInfo connInfo, string? password)
+        private async Task<ConnectAttemptResult> TryConnectAsync(
+            Models.ConnectionInfo connInfo,
+            string? password)
         {
             // SSH 키 파일 사전 검증
             if (connInfo.AuthMethod == Models.AuthMethod.SshKey)
             {
                 if (string.IsNullOrWhiteSpace(connInfo.SshKeyPath))
-                    return (null, _loc.Get("Error_SshKeyNotSpecified"));
+                    return new(null, _loc.Get("Error_SshKeyNotSpecified"), null);
                 if (!System.IO.File.Exists(connInfo.SshKeyPath))
-                    return (null, string.Format(_loc.Get("Error_SshKeyNotFound"), connInfo.SshKeyPath));
+                    return new(null, string.Format(_loc.Get("Error_SshKeyNotFound"), connInfo.SshKeyPath), null);
             }
 
             Helpers.DebugLogger.Log($"[Network] 서버 연결 시도: {connInfo.ToUri()}");
@@ -3975,7 +4104,7 @@ namespace Span
                         try { sftp.Dispose(); } catch { }
                         throw;
                     }
-                    return (sftp, null);
+                    return new(sftp, null, null);
                 }
                 else
                 {
@@ -3990,32 +4119,287 @@ namespace Span
                         try { ftp.Dispose(); } catch { }
                         throw;
                     }
-                    return (ftp, null);
+                    return new(ftp, null, null);
                 }
+            }
+            catch (RemoteTrustRequiredException ex)
+            {
+                Helpers.DebugLogger.Log(
+                    $"[Network] 서버 신뢰 확인 필요: {ex.Challenge.Kind} {ex.Challenge.Fingerprint}");
+                return new(null, string.Format(
+                    _loc.Get("Trust_Required") ?? "Server identity confirmation is required: {0}",
+                    ex.Challenge.Fingerprint), ex.Challenge);
             }
             catch (Renci.SshNet.Common.SshPassPhraseNullOrEmptyException)
             {
-                return (null, _loc.Get("Error_SshPassphraseRequired"));
+                return new(null, _loc.Get("Error_SshPassphraseRequired"), null);
             }
             catch (InvalidDataException)
             {
-                return (null, _loc.Get("Error_SshKeyInvalid"));
+                return new(null, _loc.Get("Error_SshKeyInvalid"), null);
             }
             catch (Renci.SshNet.Common.SshAuthenticationException ex)
             {
-                return (null, string.Format(_loc.Get("Toast_AuthFailed"), ex.Message));
+                return new(null, string.Format(_loc.Get("Toast_AuthFailed"), ex.Message), null);
             }
             catch (System.Net.Sockets.SocketException ex)
             {
-                return (null, string.Format(_loc.Get("Toast_SocketError"), connInfo.Host, connInfo.Port, ex.Message));
+                return new(null, string.Format(_loc.Get("Toast_SocketError"), connInfo.Host, connInfo.Port, ex.Message), null);
             }
             catch (TimeoutException ex)
             {
-                return (null, string.Format(_loc.Get("Toast_TimeoutError"), ex.Message));
+                return new(null, string.Format(_loc.Get("Toast_TimeoutError"), ex.Message), null);
             }
             catch (Exception ex)
             {
-                return (null, string.Format(_loc.Get("Toast_ConnectionError"), ex.Message));
+                return new(null, string.Format(_loc.Get("Toast_ConnectionError"), ex.Message), null);
+            }
+        }
+
+        /// <summary>
+        /// 세션 복원 시 저장된 자격 증명으로 원격 연결을 자동 재접속한다.
+        /// 사용자 상호작용 없이 실패하면 false를 반환하고 탭은 홈으로 대체된다.
+        /// 전송 큐의 백그라운드 스레드에서도 호출될 수 있어 UI 스레드로 마샬링한다.
+        /// </summary>
+        private Task<bool> TryAutoConnectSavedRemoteAsync(string remoteUri)
+        {
+            if (!FileSystemRouter.IsRemotePath(remoteUri))
+                return Task.FromResult(true);
+
+            if (DispatcherQueue.HasThreadAccess)
+                return TryAutoConnectSavedRemoteCoreAsync(remoteUri);
+
+            var tcs = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!DispatcherQueue.TryEnqueue(async () =>
+            {
+                try
+                {
+                    tcs.TrySetResult(await TryAutoConnectSavedRemoteCoreAsync(remoteUri));
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[SessionRestore] Auto-connect marshal error: {ex.Message}");
+                    tcs.TrySetResult(false);
+                }
+            }))
+            {
+                tcs.TrySetResult(false);
+            }
+
+            return tcs.Task;
+        }
+
+        private async Task<bool> TryAutoConnectSavedRemoteCoreAsync(string remoteUri)
+        {
+            await ViewModel.EnsureSavedConnectionsLoadedAsync();
+            var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
+            var prefix = FileSystemRouter.GetUriPrefix(remoteUri);
+            if (router.GetConnectionForPath(prefix + "/") != null)
+                return true;
+
+            // 같은 서버의 동시 재접속만 직렬화하고, 다른 서버는 병렬로 연결한다.
+            var gate = _remoteAutoConnectGates.GetOrAdd(
+                prefix, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                if (router.GetConnectionForPath(prefix + "/") != null)
+                    return true;
+
+                var connInfo = ViewModel.SavedConnections.FirstOrDefault(c =>
+                {
+                    if (c.Protocol == Models.RemoteProtocol.SMB) return false;
+                    return string.Equals(
+                        FileSystemRouter.GetUriPrefix(c.ToUri()),
+                        prefix,
+                        StringComparison.OrdinalIgnoreCase);
+                });
+
+                if (connInfo == null)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[SessionRestore] No saved connection for {prefix}");
+                    return false;
+                }
+
+                var connService = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+                string? password = connService.LoadCredential(connInfo.Id);
+
+                // 비밀번호 인증인데 저장된 비밀번호가 없으면 조용히 실패한다.
+                if (string.IsNullOrEmpty(password) && connInfo.AuthMethod == Models.AuthMethod.Password)
+                    return false;
+
+                var attempt = await TryConnectAsync(connInfo, password);
+                if (attempt.Provider == null || attempt.Error != null)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[SessionRestore] Auto-connect failed for {connInfo.DisplayName}: " +
+                        (attempt.TrustChallenge != null
+                            ? $"trust required ({attempt.TrustChallenge.Fingerprint})"
+                            : attempt.Error));
+                    return false;
+                }
+
+                router.RegisterConnection(prefix, attempt.Provider);
+                connInfo.LastConnected = DateTime.Now;
+                _ = connService.SaveConnectionsAsync();
+                Helpers.DebugLogger.Log(
+                    $"[SessionRestore] Auto-connected {connInfo.DisplayName}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[SessionRestore] Auto-connect error: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private static void ApplyTrust(
+            Models.ConnectionInfo connInfo,
+            RemoteTrustChallenge challenge)
+        {
+            if (challenge.Kind == RemoteTrustKind.SshHostKey)
+                connInfo.TrustedHostKeyFingerprint = challenge.Fingerprint;
+            else
+                connInfo.TrustedCertThumbprint = challenge.Fingerprint;
+        }
+
+        private string FormatTrustChallengeMessage(RemoteTrustChallenge challenge)
+        {
+            string kind = _loc.Get(
+                challenge.Kind == RemoteTrustKind.SshHostKey
+                    ? "Trust_KindSsh"
+                    : "Trust_KindTls") ?? challenge.Kind.ToString();
+
+            if (challenge.IsChanged)
+            {
+                return string.Format(
+                    _loc.Get("Trust_Changed")
+                    ?? "The {0} fingerprint has changed.\nHost: {1}:{2}\nPrevious: {3}\nCurrent: {4}\n\nOnly continue if you trust this change.",
+                    kind,
+                    challenge.Host,
+                    challenge.Port,
+                    challenge.PreviousFingerprint ?? "—",
+                    challenge.Fingerprint);
+            }
+
+            return string.Format(
+                _loc.Get("Trust_Message")
+                ?? "The server presented this {0}:\nHost: {1}:{2}\nFingerprint: {3}\nSubject: {4}\n\nVerify it before trusting.",
+                kind,
+                challenge.Host,
+                challenge.Port,
+                challenge.Fingerprint,
+                string.IsNullOrEmpty(challenge.Subject) ? "—" : challenge.Subject);
+        }
+
+        private async Task<bool> ShowTrustConfirmationDialogAsync(RemoteTrustChallenge challenge)
+        {
+            if (_isClosed) return false;
+
+            var dialog = new ContentDialog
+            {
+                Title = _loc.Get("Trust_Title") ?? "Confirm server identity",
+                Content = new TextBlock
+                {
+                    Text = FormatTrustChallengeMessage(challenge),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                },
+                PrimaryButtonText = _loc.Get("Trust_Accept") ?? "Trust and connect",
+                CloseButtonText = _loc.Get("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = this.Content.XamlRoot
+            };
+
+            return await ShowContentDialogSafeAsync(dialog) == ContentDialogResult.Primary;
+        }
+
+        /// <summary>
+        /// 원격 전송 큐가 파일/폴더 충돌을 발견했을 때 호출한다.
+        /// 큐 계획은 백그라운드에서 진행되므로 UI 스레드로 마샬링한다.
+        /// </summary>
+        private Task<TransferConflictDecision> PromptTransferConflictAsync(
+            TransferConflictRequest request)
+        {
+            var tcs = new TaskCompletionSource<TransferConflictDecision>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            if (_isClosed)
+            {
+                tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                return tcs.Task;
+            }
+
+            void Show()
+            {
+                _ = ShowTransferConflictDialogAsync(request, tcs);
+            }
+
+            if (DispatcherQueue.HasThreadAccess)
+                Show();
+            else if (!DispatcherQueue.TryEnqueue(Show))
+                tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+
+            return tcs.Task;
+        }
+
+        private async Task ShowTransferConflictDialogAsync(
+            TransferConflictRequest request,
+            TaskCompletionSource<TransferConflictDecision> tcs)
+        {
+            try
+            {
+                if (_isClosed)
+                {
+                    tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                    return;
+                }
+
+                var vm = new ViewModels.FileConflictDialogViewModel
+                {
+                    SourcePath = request.SourcePath,
+                    DestinationPath = request.DestinationPath,
+                    SourceIsDirectory = request.SourceIsDirectory,
+                    DestinationIsDirectory = request.DestinationIsDirectory,
+                    SourceSize = request.SourceSize,
+                    DestinationSize = request.DestinationSize,
+                    SourceModified = request.SourceModified ?? default,
+                    DestinationModified = request.DestinationModified ?? default,
+                    CanChooseApplyToAll = true,
+                    ApplyToAll = true,
+                    SelectedResolution = Services.FileOperations.ConflictResolution.KeepBoth
+                };
+
+                var dialog = new Views.Dialogs.FileConflictDialog(vm)
+                {
+                    XamlRoot = this.Content.XamlRoot
+                };
+
+                var result = await ShowContentDialogSafeAsync(dialog);
+                if (result != ContentDialogResult.Primary)
+                {
+                    tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                    return;
+                }
+
+                tcs.TrySetResult(new TransferConflictDecision
+                {
+                    Resolution = vm.SelectedResolution,
+                    ApplyToAll = dialog.ApplyToAllChecked
+                });
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log(
+                    $"[TransferConflict] Prompt failed: {ex.Message}");
+                tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
             }
         }
 
@@ -4195,6 +4579,8 @@ namespace Span
                     XamlRoot = this.Content.XamlRoot
                 };
 
+                RemoteTrustChallenge? pendingTrust = null;
+
                 dialog.PrimaryButtonClick += async (s, args) =>
                 {
                     var deferral = args.GetDeferral();
@@ -4205,21 +4591,37 @@ namespace Span
                         connectingRing.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                         dialog.IsPrimaryButtonEnabled = false;
 
-                        var (p, error) = await TryConnectAsync(connInfo, passwordInput.Password);
+                        if (pendingTrust != null)
+                        {
+                            ApplyTrust(connInfo, pendingTrust);
+                            pendingTrust = null;
+                        }
+
+                        var attempt = await TryConnectAsync(connInfo, passwordInput.Password);
 
                         connectingRing.IsActive = false;
                         connectingRing.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
                         dialog.IsPrimaryButtonEnabled = true;
 
-                        if (error != null)
+                        if (attempt.TrustChallenge != null)
                         {
-                            errorText.Text = error;
+                            pendingTrust = attempt.TrustChallenge;
+                            errorText.Text = FormatTrustChallengeMessage(pendingTrust);
+                            errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                            dialog.PrimaryButtonText = _loc.Get("Trust_Accept");
+                            args.Cancel = true;
+                            return;
+                        }
+
+                        if (attempt.Error != null)
+                        {
+                            errorText.Text = attempt.Error;
                             errorText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                             args.Cancel = true;
                             return;
                         }
 
-                        provider = p;
+                        provider = attempt.Provider;
                         savedPassword = passwordInput.Password;
                     }
                     finally
@@ -4235,13 +4637,27 @@ namespace Span
             {
                 // 저장된 비밀번호로 자동 연결 시도
                 Helpers.DebugLogger.Log($"[Sidebar] 원격 연결 시도: {connInfo.DisplayName}");
-                var (p, error) = await TryConnectAsync(connInfo, savedPassword);
-                if (error != null)
+                var attempt = await TryConnectAsync(connInfo, savedPassword);
+
+                if (attempt.TrustChallenge != null &&
+                    await ShowTrustConfirmationDialogAsync(attempt.TrustChallenge))
                 {
-                    await ShowRemoteConnectionError(connInfo, error);
+                    ApplyTrust(connInfo, attempt.TrustChallenge);
+                    attempt = await TryConnectAsync(connInfo, savedPassword);
+                }
+
+                if (attempt.TrustChallenge != null)
+                {
+                    await ShowRemoteConnectionError(
+                        connInfo, FormatTrustChallengeMessage(attempt.TrustChallenge));
                     return;
                 }
-                provider = p;
+                if (attempt.Error != null)
+                {
+                    await ShowRemoteConnectionError(connInfo, attempt.Error);
+                    return;
+                }
+                provider = attempt.Provider;
             }
 
             // 연결 성공 → Router에 등록 + 네비게이션
@@ -4864,8 +5280,13 @@ namespace Span
                     if (!_settings.AutoFitColumnWidth) return; // 로딩 중 설정 OFF 시 중단
                     if (column.Children.Count > 0)
                     {
-                        double fitted = MeasureColumnContentWidth(column);
+                        // 가장 안쪽 컬럼은 최소 '정상 폭'을 유지하고, 부모 컬럼은 내용에 맞춘다.
+                        double minWidth = IsInnermostMillerColumn(column)
+                            ? FontScaleService.Instance.MillerColumnWidth
+                            : 120;
+                        double fitted = MeasureColumnContentWidth(column, minWidth);
                         widthGrid.Width = fitted;
+                        ScheduleNormalizationForColumn(column);
                         return;
                     }
                     await System.Threading.Tasks.Task.Delay(50);
@@ -4875,6 +5296,33 @@ namespace Span
             catch (Exception ex)
             {
                 Helpers.DebugLogger.Log($"[AutoFitColumn] failed: {ex.Message}");
+            }
+        }
+
+        private bool IsInnermostMillerColumn(FolderViewModel column)
+        {
+            var left = ViewModel?.LeftExplorer;
+            if (left?.Columns.Contains(column) == true)
+                return ReferenceEquals(left.Columns.LastOrDefault(), column);
+
+            var right = ViewModel?.RightExplorer;
+            if (right?.Columns.Contains(column) == true)
+                return ReferenceEquals(right.Columns.LastOrDefault(), column);
+
+            return false;
+        }
+
+        private void ScheduleNormalizationForColumn(FolderViewModel column)
+        {
+            if (!_settings.AutoFitColumnWidth) return;
+
+            if (ViewModel?.LeftExplorer?.Columns.Contains(column) == true)
+            {
+                ScheduleAutoFitNormalization(ViewModel.LeftExplorer, GetLeftMillerColumnsControl());
+            }
+            else if (ViewModel?.RightExplorer?.Columns.Contains(column) == true)
+            {
+                ScheduleAutoFitNormalization(ViewModel.RightExplorer, MillerColumnsControlRight);
             }
         }
 
@@ -6218,6 +6666,417 @@ namespace Span
         bool Services.IContextMenuHost.HasClipboardContent
             => _clipboardPaths.Count > 0 || Helpers.Win32ClipboardHelper.HasFileDrop();
 
+        bool Services.IContextMenuHost.CanTransferToOtherPane
+            => CanTransferToOtherPaneCore();
+
+        bool Services.IContextMenuHost.CanSyncToOtherPane
+            => CanTransferToOtherPaneCore();
+
+        private bool CanTransferToOtherPaneCore()
+        {
+            if (!ViewModel.IsSplitViewEnabled) return false;
+
+            var other = ViewModel.ActivePane == ActivePane.Left
+                ? ViewModel.RightExplorer
+                : ViewModel.LeftExplorer;
+            string? destination = other?.CurrentFolder?.Path;
+            if (string.IsNullOrEmpty(destination)) return false;
+            if (Helpers.ArchivePathHelper.IsArchivePath(destination)) return false;
+            if (Helpers.UncPathHelper.IsVirtualRoot(destination)) return false;
+
+            string? current = ViewModel.ActiveExplorer?.CurrentFolder?.Path;
+            return !string.Equals(current, destination, StringComparison.OrdinalIgnoreCase);
+        }
+
+        void Services.IContextMenuHost.PerformCopyToOtherPane(string path)
+            => _ = TransferToOtherPaneAsync(path, isMove: false);
+
+        void Services.IContextMenuHost.PerformMoveToOtherPane(string path)
+            => _ = TransferToOtherPaneAsync(path, isMove: true);
+
+        void Services.IContextMenuHost.PerformSyncToOtherPane(string folderPath)
+            => _ = SyncFolderToOtherPaneAsync(folderPath, fromOtherPane: false);
+
+        void Services.IContextMenuHost.PerformSyncFromOtherPane(string folderPath)
+            => _ = SyncFolderToOtherPaneAsync(folderPath, fromOtherPane: true);
+
+        /// <summary>
+        /// 원본 폴더와 반대 패널 폴더를 비교해, 원본에만 있거나 더 새로운 파일을
+        /// 단방향으로 동기화한다. 미리보기 요약을 확인한 뒤 기존 전송 큐에 넣는다.
+        /// </summary>
+        private async Task SyncFolderToOtherPaneAsync(string folderPath, bool fromOtherPane)
+        {
+            if (!CanTransferToOtherPaneCore())
+            {
+                ViewModel.ShowToast(_loc.Get("Transfer_NoOtherPane"));
+                return;
+            }
+
+            var other = ViewModel.ActivePane == ActivePane.Left
+                ? ViewModel.RightExplorer
+                : ViewModel.LeftExplorer;
+            string? otherFolder = other?.CurrentFolder?.Path;
+            if (string.IsNullOrEmpty(otherFolder)) return;
+
+            if (Helpers.ArchivePathHelper.IsArchivePath(folderPath) ||
+                Helpers.ArchivePathHelper.IsArchivePath(otherFolder))
+            {
+                ViewModel.ShowToast(_loc.Get("Toast_ArchiveReadOnly"));
+                return;
+            }
+
+            // 1) 방향/미러 옵션 선택
+            var directionToOther = new RadioButton
+            {
+                Content = _loc.Get("Sync_DirToOther"),
+                GroupName = "SyncDirection",
+                IsChecked = !fromOtherPane
+            };
+            var directionFromOther = new RadioButton
+            {
+                Content = _loc.Get("Sync_DirFromOther"),
+                GroupName = "SyncDirection",
+                IsChecked = fromOtherPane
+            };
+            var directionTwoWay = new RadioButton
+            {
+                Content = _loc.Get("Sync_DirTwoWay"),
+                GroupName = "SyncDirection"
+            };
+            var mirrorCheck = new CheckBox
+            {
+                Content = _loc.Get("Sync_Mirror"),
+                IsChecked = false
+            };
+
+            var setupPanel = new StackPanel { Spacing = 10 };
+            setupPanel.Children.Add(new TextBlock
+            {
+                Text = string.Format(_loc.Get("Sync_ThisFolder"), folderPath),
+                TextWrapping = TextWrapping.Wrap
+            });
+            setupPanel.Children.Add(new TextBlock
+            {
+                Text = string.Format(_loc.Get("Sync_OtherPane"), otherFolder),
+                TextWrapping = TextWrapping.Wrap
+            });
+            setupPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.Colors.LightGray),
+                Opacity = 0.4
+            });
+            setupPanel.Children.Add(directionToOther);
+            setupPanel.Children.Add(directionFromOther);
+            setupPanel.Children.Add(directionTwoWay);
+            setupPanel.Children.Add(mirrorCheck);
+            setupPanel.Children.Add(new TextBlock
+            {
+                Text = _loc.Get("Sync_MirrorNote"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    Microsoft.UI.Colors.Gray)
+            });
+
+            void UpdateMirrorAvailability()
+            {
+                bool oneWay = directionTwoWay.IsChecked != true;
+                mirrorCheck.IsEnabled = oneWay;
+                if (!oneWay)
+                    mirrorCheck.IsChecked = false;
+            }
+            directionToOther.Checked += (_, _) => UpdateMirrorAvailability();
+            directionFromOther.Checked += (_, _) => UpdateMirrorAvailability();
+            directionTwoWay.Checked += (_, _) => UpdateMirrorAvailability();
+            UpdateMirrorAvailability();
+
+            var setupDialog = new ContentDialog
+            {
+                Title = _loc.Get("Sync_Title"),
+                Content = setupPanel,
+                PrimaryButtonText = _loc.Get("Sync_Preview"),
+                CloseButtonText = _loc.Get("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.Content.XamlRoot
+            };
+
+            if (await ShowContentDialogSafeAsync(setupDialog) != ContentDialogResult.Primary)
+                return;
+
+            bool twoWay = directionTwoWay.IsChecked == true;
+            bool reverse = directionFromOther.IsChecked == true;
+            bool mirror = !twoWay && mirrorCheck.IsChecked == true &&
+                          mirrorCheck.IsEnabled;
+
+            string sourceFolder = reverse ? otherFolder : folderPath;
+            string destination = reverse ? folderPath : otherFolder;
+
+            if (!twoWay)
+            {
+                string sourceNorm = sourceFolder.TrimEnd('\\', '/');
+                string destNorm = destination.TrimEnd('\\', '/');
+                if (string.Equals(sourceNorm, destNorm, StringComparison.OrdinalIgnoreCase) ||
+                    destNorm.StartsWith(sourceNorm + "/", StringComparison.OrdinalIgnoreCase) ||
+                    destNorm.StartsWith(sourceNorm + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    ViewModel.ShowToast(_loc.Get("CannotCopyToSelf"));
+                    return;
+                }
+            }
+            else
+            {
+                // 양방향도 서로 포함하는 폴더 사이에서는 동기화하지 않는다.
+                string a = folderPath.TrimEnd('\\', '/');
+                string b = otherFolder.TrimEnd('\\', '/');
+                if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase) ||
+                    a.StartsWith(b + "/", StringComparison.OrdinalIgnoreCase) ||
+                    a.StartsWith(b + "\\", StringComparison.OrdinalIgnoreCase) ||
+                    b.StartsWith(a + "/", StringComparison.OrdinalIgnoreCase) ||
+                    b.StartsWith(a + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    ViewModel.ShowToast(_loc.Get("CannotCopyToSelf"));
+                    return;
+                }
+            }
+
+            // 2) 스캔
+            ViewModel.ShowToast(_loc.Get("Sync_Scanning"), 4000);
+
+            FolderSyncPlan plan;
+            try
+            {
+                var syncService = App.Current.Services.GetRequiredService<FolderSyncService>();
+                plan = await syncService.BuildPlanAsync(
+                    sourceFolder, destination, default,
+                    twoWay: twoWay, collectDeletions: mirror);
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[Sync] Plan failed: {ex.Message}");
+                ViewModel.ShowError(string.Format(
+                    _loc.Get("Sync_ScanFailed") ?? "Could not compare folders: {0}", ex.Message));
+                return;
+            }
+
+            if (plan.FilesToCopy.Count == 0 && plan.FilesToDelete.Count == 0)
+            {
+                if (plan.Errors.Count > 0)
+                {
+                    ViewModel.ShowError(string.Format(
+                        _loc.Get("Sync_ScanFailed") ?? "Could not compare folders: {0}",
+                        plan.Errors[0]));
+                    return;
+                }
+
+                ViewModel.ShowToast(_loc.Get("Sync_NothingToDo"), 4000);
+                return;
+            }
+
+            // 일부 항목을 읽지 못한 상태에서 미러 삭제를 하면 소스에 있는 파일을
+            // 잘못 지울 수 있으므로, 이번 실행에서는 삭제를 비활성화한다.
+            if (mirror && plan.Errors.Count > 0 && plan.FilesToDelete.Count > 0)
+            {
+                mirror = false;
+                plan.FilesToDelete.Clear();
+                ViewModel.ShowToast(_loc.Get("Sync_MirrorSkipped"), 5000, isError: true);
+            }
+
+            // 3) 파일별 선택 미리보기
+            var previewDialog = new Views.Dialogs.SyncPreviewDialog
+            {
+                XamlRoot = this.Content.XamlRoot
+            };
+            previewDialog.Configure(plan, mirror);
+
+            if (await ShowContentDialogSafeAsync(previewDialog) != ContentDialogResult.Primary)
+                return;
+
+            var selectedPairs = previewDialog.SelectedPairs;
+            var selectedDeletions = previewDialog.SelectedDeletions;
+            if (selectedPairs.Count == 0 && selectedDeletions.Count == 0)
+            {
+                ViewModel.ShowToast(_loc.Get("Sync_NothingToDo"), 3000);
+                return;
+            }
+
+            string sourceName = FileOperationHelpers.GetFileName(
+                sourceFolder.TrimEnd('\\', '/'));
+            if (string.IsNullOrEmpty(sourceName)) sourceName = sourceFolder;
+            string destinationName = FileOperationHelpers.GetFileName(
+                destination.TrimEnd('\\', '/'));
+            if (string.IsNullOrEmpty(destinationName)) destinationName = destination;
+
+            // 4) 복사 작업은 큐로, 미러 삭제는 모든 복사가 성공한 뒤에만 수행
+            if (selectedPairs.Count > 0)
+            {
+                try
+                {
+                    var queue = App.Current.Services.GetRequiredService<Services.RemoteTransferQueueService>();
+                    string description = string.Format(
+                        _loc.Get("Sync_Description"), sourceName, destinationName);
+                    queue.EnqueueFilePairs(
+                        selectedPairs,
+                        destination,
+                        description,
+                        DispatcherQueue,
+                        onCompleted: (batch, result) =>
+                        {
+                            DispatcherQueue.TryEnqueue(async () =>
+                            {
+                                await ViewModel.ApplyRemoteTransferCompletionAsync(
+                                    batch, result, targetColumnIndex: null);
+
+                                if (selectedDeletions.Count == 0) return;
+                                if (!result.Success)
+                                {
+                                    ViewModel.ShowToast(
+                                        _loc.Get("Sync_DeleteSkipped"), 5000, isError: true);
+                                    return;
+                                }
+
+                                int deleted = await DeleteSyncExtrasAsync(selectedDeletions);
+                                ViewModel.ShowToast(string.Format(
+                                    _loc.Get("Sync_Deleted"), deleted), 3500);
+                                await ViewModel.RefreshCurrentFolderAsync();
+                                await ViewModel.RefreshOppositeExplorerAsync();
+                            });
+                        });
+
+                    ViewModel.ShowToast(
+                        string.Format(_loc.Get("Sync_Started"), selectedPairs.Count), 4000);
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLogger.Log($"[Sync] Enqueue failed: {ex.Message}");
+                    ViewModel.ShowError(string.Format(
+                        _loc.Get("Error_RemoteGeneric") ?? "Remote error: {0}", ex.Message));
+                }
+            }
+            else
+            {
+                int deleted = await DeleteSyncExtrasAsync(selectedDeletions);
+                ViewModel.ShowToast(string.Format(_loc.Get("Sync_Deleted"), deleted), 3500);
+                await ViewModel.RefreshCurrentFolderAsync();
+                await ViewModel.RefreshOppositeExplorerAsync();
+            }
+        }
+
+        /// <summary>미러 동기화에서 대상에만 있던 파일을 삭제한다. 실패는 로그 후 계속한다.</summary>
+        private async Task<int> DeleteSyncExtrasAsync(
+            IReadOnlyList<SyncDeleteEntry> entries)
+        {
+            int deleted = 0;
+            foreach (var entry in entries)
+            {
+                try
+                {
+                    if (FileSystemRouter.IsRemotePath(entry.Path))
+                    {
+                        var provider = App.Current.Services
+                            .GetRequiredService<FileSystemRouter>()
+                            .GetConnectionForPath(entry.Path);
+                        if (provider == null) continue;
+
+                        var gate = await RemoteConnectionLock.AcquireAsync(
+                            entry.Path, CancellationToken.None);
+                        try
+                        {
+                            await provider.DeleteAsync(
+                                FileSystemRouter.ExtractRemotePath(entry.Path),
+                                recursive: false,
+                                CancellationToken.None);
+                        }
+                        finally
+                        {
+                            RemoteConnectionLock.Release(gate);
+                        }
+                    }
+                    else
+                    {
+                        if (File.Exists(entry.Path))
+                            File.Delete(entry.Path);
+                    }
+
+                    deleted++;
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[Sync] Delete failed ({entry.Path}): {ex.Message}");
+                }
+            }
+
+            return deleted;
+        }
+
+        /// <summary>
+        /// 분할 뷰의 반대 패널로 선택 항목을 전송한다. 로컬↔원격, 원격↔원격 모두
+        /// 기존 파일 조작/전송 큐 경로를 재사용하고, 충돌 시 공통 충돌 대화상자를 띄운다.
+        /// </summary>
+        private async Task TransferToOtherPaneAsync(string clickedPath, bool isMove)
+        {
+            if (!ViewModel.IsSplitViewEnabled) return;
+
+            var other = ViewModel.ActivePane == ActivePane.Left
+                ? ViewModel.RightExplorer
+                : ViewModel.LeftExplorer;
+            string? destination = other?.CurrentFolder?.Path;
+            if (string.IsNullOrEmpty(destination))
+            {
+                ViewModel.ShowToast(_loc.Get("Transfer_NoOtherPane"));
+                return;
+            }
+            if (Helpers.ArchivePathHelper.IsArchivePath(destination))
+            {
+                ViewModel.ShowToast(_loc.Get("Toast_ArchiveReadOnly"));
+                return;
+            }
+
+            var paths = GetSelectedPathsForContextMenu(clickedPath);
+            if (paths.Count == 0) return;
+            if (paths.Any(Helpers.ArchivePathHelper.IsArchivePath))
+            {
+                ViewModel.ShowToast(_loc.Get("Toast_ArchiveReadOnly"));
+                return;
+            }
+
+            // 로컬 폴더를 자기 자신/하위 폴더로 전송하는 재귀 복사 방지.
+            string destinationNorm = destination.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+            paths.RemoveAll(p =>
+            {
+                if (!System.IO.Directory.Exists(p)) return false;
+                string sourceNorm = p.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+                return destinationNorm.StartsWith(sourceNorm, StringComparison.OrdinalIgnoreCase);
+            });
+            if (paths.Count == 0)
+            {
+                ViewModel.ShowToast(_loc.Get("CannotCopyToSelf"));
+                return;
+            }
+
+            var (proceed, resolution) = await CheckFileConflictsAsync(paths, destination, "OtherPane");
+            if (!proceed) return;
+
+            var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
+            IFileOperation op;
+            if (isMove)
+            {
+                var moveOp = new MoveFileOperation(paths, destination, router);
+                moveOp.SetConflictResolution(resolution, applyToAll: true);
+                op = moveOp;
+            }
+            else
+            {
+                var copyOp = new CopyFileOperation(paths, destination, router);
+                copyOp.SetConflictResolution(resolution, applyToAll: true);
+                op = copyOp;
+            }
+
+            await ViewModel.ExecuteFileOperationAsync(op);
+        }
+
         async void Services.IContextMenuHost.PerformCut(string path)
         {
             if (Helpers.ArchivePathHelper.IsArchivePath(path)) { ViewModel.ShowToast(_loc.Get("Toast_ArchiveReadOnly")); return; }
@@ -6364,10 +7223,26 @@ namespace Span
                 isCut = false;
             }
 
+            var (proceed, resolution) = await CheckFileConflictsAsync(
+                sourcePaths, targetFolderPath, "ContextMenuPaste");
+            if (!proceed) return;
+
             var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
-            Span.Services.FileOperations.IFileOperation op = isCut
-                ? new Span.Services.FileOperations.MoveFileOperation(sourcePaths, targetFolderPath, router)
-                : new Span.Services.FileOperations.CopyFileOperation(sourcePaths, targetFolderPath, router);
+            Span.Services.FileOperations.IFileOperation op;
+            if (isCut)
+            {
+                var moveOp = new Span.Services.FileOperations.MoveFileOperation(
+                    sourcePaths, targetFolderPath, router);
+                moveOp.SetConflictResolution(resolution, applyToAll: true);
+                op = moveOp;
+            }
+            else
+            {
+                var copyOp = new Span.Services.FileOperations.CopyFileOperation(
+                    sourcePaths, targetFolderPath, router);
+                copyOp.SetConflictResolution(resolution, applyToAll: true);
+                op = copyOp;
+            }
 
             await ViewModel.ExecuteFileOperationAsync(op, targetColumnIndex);
 
@@ -6549,6 +7424,94 @@ namespace Span
                 if (_isClosed) return;
                 ViewModel?.ShowToast($"\"{fileName}\" {_loc.Get("Opening")}...", 2000);
             });
+        }
+
+        private void OnShellFileOpenFailed(string message)
+        {
+            Helpers.DispatcherHelper.SafeEnqueue(DispatcherQueue, () =>
+            {
+                if (_isClosed) return;
+                var format = _loc.Get("Error_OpenFile") ?? "Couldn't open file: {0}";
+                ViewModel?.ShowToast(string.Format(format, message), 5000, isError: true);
+            });
+        }
+
+        private void OnRemoteFileUploaded(string fileName)
+        {
+            Helpers.DispatcherHelper.SafeEnqueue(DispatcherQueue, () =>
+            {
+                if (_isClosed) return;
+                var format = _loc.Get("RemoteEdit_Uploaded") ?? "Uploaded to server: {0}";
+                ViewModel?.ShowToast(string.Format(format, fileName), 2500);
+                // 원격 파일 크기/수정일이 바뀌었으므로 현재 목록을 갱신한다.
+                _ = ViewModel?.RefreshCurrentFolderAsync();
+            });
+        }
+
+        private void OnRemoteFileUploadFailed(string fileName, string message)
+        {
+            Helpers.DispatcherHelper.SafeEnqueue(DispatcherQueue, () =>
+            {
+                if (_isClosed) return;
+                var format = _loc.Get("RemoteEdit_UploadFailed") ?? "Upload failed for {0}: {1}";
+                ViewModel?.ShowToast(string.Format(format, fileName, message), 5000, isError: true);
+            });
+        }
+
+        private void OnRemoteEditConflictDetected(string fileName, string remoteUri)
+        {
+            Helpers.DispatcherHelper.SafeEnqueue(DispatcherQueue,
+                () => _ = ShowRemoteEditConflictDialogAsync(fileName, remoteUri));
+        }
+
+        private async Task ShowRemoteEditConflictDialogAsync(string fileName, string remoteUri)
+        {
+            if (_isClosed) return;
+
+            if (_remoteEditConflictDialogOpen)
+            {
+                var busyFormat = _loc.Get("RemoteEdit_Conflict")
+                    ?? "Remote file changed on the server. Local edit was not uploaded: {0}";
+                ViewModel?.ShowToast(string.Format(busyFormat, fileName), 5000, isError: true);
+                return;
+            }
+
+            _remoteEditConflictDialogOpen = true;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = _loc.Get("RemoteEdit_ConflictTitle") ?? "Remote file changed",
+                    Content = new TextBlock
+                    {
+                        Text = string.Format(
+                            _loc.Get("RemoteEdit_ConflictMessage")
+                            ?? "The remote file was changed after you opened it. Overwrite the server version with your local edit?\n\n{0}",
+                            fileName),
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    PrimaryButtonText = _loc.Get("RemoteEdit_Overwrite") ?? "Overwrite remote",
+                    CloseButtonText = _loc.Get("RemoteEdit_KeepRemote") ?? "Keep remote",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.Content.XamlRoot
+                };
+
+                var result = await ShowContentDialogSafeAsync(dialog);
+                if (result == ContentDialogResult.Primary && !_isClosed)
+                {
+                    var shellService = App.Current.Services.GetRequiredService<ShellService>();
+                    await shellService.ForceUploadRemoteEditAsync(remoteUri);
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log(
+                    $"[RemoteEdit] Conflict dialog failed: {ex.Message}");
+            }
+            finally
+            {
+                _remoteEditConflictDialogOpen = false;
+            }
         }
 
         void Services.IContextMenuHost.PerformOpenDrive(DriveItem drive)

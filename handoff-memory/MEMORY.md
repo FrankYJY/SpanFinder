@@ -1,0 +1,5 @@
+- [SPAN Finder fork goal](spanfinder-fork-goal.md) — personal fork, Xftp-class remote workflow, autonomous development
+- [Autonomy preference](spanfinder-autonomy-preference.md) — proceed without routine approval; review and report
+- [Remote workflow handoff](spanfinder-remote-workflow-handoff.md) — committed implementation status, tests, gaps
+- [Handoff transfer](spanfinder-handoff-transfer.md) — use GitHub origin/main on the target machine
+- [Build and test harness](spanfinder-test-harness.md) — build/run commands, settings paths, integration-test matrix

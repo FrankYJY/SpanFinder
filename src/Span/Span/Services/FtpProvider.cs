@@ -14,12 +14,13 @@ namespace Span.Services
     /// FluentFTP 기반 FTP/FTPS 파일 시스템 프로바이더.
     /// 자동 재연결(NOOP heartbeat), FTPS TOFU 인증서 검증, raw SIZE/MDTM 커맨드 폴백을 지원.
     /// </summary>
-    public class FtpProvider : IFileSystemProvider, IAsyncDisposable, IDisposable
+    public class FtpProvider : IFileSystemProvider, IResumableFileTransferProvider, IAsyncDisposable, IDisposable
     {
         private AsyncFtpClient? _client;
         private Models.ConnectionInfo? _connectionInfo;
         private string? _password;
         private readonly SemaphoreSlim _connectLock = new(1, 1);
+        private RemoteTrustChallenge? _pendingTrustChallenge;
 
         public string Scheme => "ftp";
         public string DisplayName => "FTP";
@@ -29,6 +30,7 @@ namespace Span.Services
         {
             _connectionInfo = connInfo;
             _password = password ?? string.Empty;
+            _pendingTrustChallenge = null;
 
             _client = new AsyncFtpClient(
                 connInfo.Host,
@@ -38,7 +40,18 @@ namespace Span.Services
 
             ConfigureClient(_client, connInfo);
 
-            await _client.Connect();
+            try
+            {
+                await Task.Run(async () => await _client.Connect()).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (_pendingTrustChallenge != null)
+                    throw new RemoteTrustRequiredException(_pendingTrustChallenge);
+
+                throw;
+            }
+
             DebugLogger.Log($"[FtpProvider] 연결 성공: {connInfo.Host}:{connInfo.Port} ({connInfo.Protocol})");
             LogServerCapabilities();
         }
@@ -55,7 +68,9 @@ namespace Span.Services
             // FTPS 설정
             if (connInfo.Protocol == RemoteProtocol.FTPS)
             {
-                client.Config.EncryptionMode = FtpEncryptionMode.Explicit;
+                client.Config.EncryptionMode = connInfo.FtpsMode == FtpsEncryptionMode.Implicit
+                    ? FtpEncryptionMode.Implicit
+                    : FtpEncryptionMode.Explicit;
                 ConfigureCertificateValidation(client, connInfo);
             }
         }
@@ -122,7 +137,17 @@ namespace Span.Services
 
             ConfigureClient(_client, _connectionInfo);
 
-            await _client.Connect();
+            _pendingTrustChallenge = null;
+            try
+            {
+                await Task.Run(async () => await _client.Connect()).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (_pendingTrustChallenge != null)
+                    throw new RemoteTrustRequiredException(_pendingTrustChallenge);
+                throw;
+            }
             DebugLogger.Log($"[FtpProvider] 재연결 성공: {_connectionInfo.Host}:{_connectionInfo.Port}");
         }
 
@@ -398,6 +423,110 @@ namespace Span.Services
             await _client.UploadStream(sourceStream, remotePath, FtpRemoteExists.Overwrite, false, ftpProgress, ct);
         }
 
+        /// <summary>서버의 MDTM(수정 시각)을 조회한다. 지원하지 않으면 null.</summary>
+        public async Task<DateTime?> GetLastWriteTimeAsync(string path, CancellationToken ct = default)
+        {
+            if (_client == null) throw new InvalidOperationException("FTP 연결이 초기화되지 않았습니다.");
+            await EnsureConnectedAsync();
+
+            try
+            {
+                var modified = await _client.GetModifiedTime(path, ct);
+                return modified == DateTime.MinValue ? null : modified;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>MFMT/MDTM으로 원격 파일의 수정 시각을 설정한다(서버가 지원하는 경우).</summary>
+        public async Task SetLastWriteTimeAsync(
+            string path,
+            DateTime lastWriteTimeUtc,
+            CancellationToken ct = default)
+        {
+            if (_client == null) throw new InvalidOperationException("FTP 연결이 초기화되지 않았습니다.");
+            await EnsureConnectedAsync();
+            await _client.SetModifiedTime(path, lastWriteTimeUtc, ct);
+        }
+
+        /// <summary>
+        /// FTP REST 위치부터 다운로드를 재개한다. FluentFTP의 TransferredBytes는
+        /// 재개 오프셋을 포함한 누적 위치이므로 그대로 보고한다.
+        /// </summary>
+        public async Task DownloadRangeAsync(
+            string remotePath,
+            Stream destination,
+            long offset,
+            IProgress<long>? progress,
+            CancellationToken ct = default)
+        {
+            if (_client == null) throw new InvalidOperationException("FTP 연결이 초기화되지 않았습니다.");
+            await EnsureConnectedAsync();
+
+            IProgress<FtpProgress>? ftpProgress = progress != null
+                ? new Progress<FtpProgress>(p => progress.Report(p.TransferredBytes))
+                : null;
+
+            bool ok = await _client.DownloadStream(destination, remotePath, offset, ftpProgress, ct, 0);
+            if (!ok)
+                throw new IOException($"FTP download failed: {remotePath}");
+        }
+
+        /// <summary>
+        /// FluentFTP의 Resume 모드는 원격 파일 길이를 확인하고, 로컬 스트림에서
+        /// 아직 보내지 않은 부분만 이어서 업로드한다.
+        /// </summary>
+        public async Task UploadRangeAsync(
+            string remotePath,
+            Stream source,
+            long offset,
+            IProgress<long>? progress,
+            CancellationToken ct = default)
+        {
+            if (_client == null) throw new InvalidOperationException("FTP 연결이 초기화되지 않았습니다.");
+            await EnsureConnectedAsync();
+
+            IProgress<FtpProgress>? ftpProgress = progress != null
+                ? new Progress<FtpProgress>(p => progress.Report(p.TransferredBytes))
+                : null;
+
+            // offset은 원격 파일의 기존 길이와 같아야 한다. Resume가 원격 길이를
+            // 기준으로 로컬 스트림 위치를 계산하므로 별도 seek는 하지 않는다.
+            FtpStatus status = await _client.UploadStream(
+                source, remotePath, FtpRemoteExists.Resume, false, ftpProgress, ct);
+            if (status == FtpStatus.Failed)
+                throw new IOException($"FTP upload failed: {remotePath}");
+        }
+
+        /// <summary>완료된 임시 파일을 최종 경로로 이동하며, 기존 파일은 덮어쓴다.</summary>
+        public async Task ReplaceRemoteFileAsync(
+            string sourcePath,
+            string destinationPath,
+            CancellationToken ct = default)
+        {
+            if (_client == null) throw new InvalidOperationException("FTP 연결이 초기화되지 않았습니다.");
+            await EnsureConnectedAsync();
+
+            // 기존 파일의 권한을 임시 파일에 복사한 뒤 교체한다(서버가 지원하는 경우).
+            try
+            {
+                int permissions = await _client.GetChmod(destinationPath, ct);
+                if (permissions >= 0)
+                    await _client.SetFilePermissions(sourcePath, permissions, ct);
+            }
+            catch
+            {
+                // SITE CHMOD 미지원 서버는 권한 보존을 건너뛴다.
+            }
+
+            bool moved = await _client.MoveFile(
+                sourcePath, destinationPath, FtpRemoteExists.Overwrite, ct);
+            if (!moved)
+                throw new IOException($"FTP replace failed: {sourcePath} -> {destinationPath}");
+        }
+
         private void ConfigureCertificateValidation(AsyncFtpClient client, Models.ConnectionInfo connInfo)
         {
             client.ValidateCertificate += (control, e) =>
@@ -405,20 +534,30 @@ namespace Span.Services
                 var cert = new X509Certificate2(e.Certificate);
                 var thumbprint = cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
 
-                if (!string.IsNullOrEmpty(connInfo.TrustedCertThumbprint))
+                if (!string.IsNullOrEmpty(connInfo.TrustedCertThumbprint) &&
+                    string.Equals(thumbprint, connInfo.TrustedCertThumbprint,
+                        StringComparison.OrdinalIgnoreCase))
                 {
-                    // Compare against previously trusted thumbprint
-                    e.Accept = string.Equals(thumbprint, connInfo.TrustedCertThumbprint, StringComparison.OrdinalIgnoreCase);
-                    if (!e.Accept)
-                        DebugLogger.Log($"[FtpProvider] 인증서 불일치! 예상: {connInfo.TrustedCertThumbprint}, 실제: {thumbprint}");
-                }
-                else
-                {
-                    // First connection: trust on first use (TOFU) and save thumbprint
-                    connInfo.TrustedCertThumbprint = thumbprint;
                     e.Accept = true;
-                    DebugLogger.Log($"[FtpProvider] 인증서 TOFU 등록: {thumbprint}");
+                    return;
                 }
+
+                _pendingTrustChallenge = new RemoteTrustChallenge
+                {
+                    Kind = RemoteTrustKind.TlsCertificate,
+                    Host = connInfo.Host,
+                    Port = connInfo.Port,
+                    Fingerprint = thumbprint,
+                    Subject = cert.Subject,
+                    IsChanged = !string.IsNullOrEmpty(connInfo.TrustedCertThumbprint),
+                    PreviousFingerprint = connInfo.TrustedCertThumbprint
+                };
+                e.Accept = false;
+                DebugLogger.Log(
+                    $"[FtpProvider] 인증서 신뢰 필요: {thumbprint}" +
+                    (string.IsNullOrEmpty(connInfo.TrustedCertThumbprint)
+                        ? " (first connection)"
+                        : $" (expected {connInfo.TrustedCertThumbprint})"));
             };
         }
 
@@ -452,13 +591,21 @@ namespace Span.Services
                 try
                 {
                     if (_client.IsConnected)
-                        await _client.Disconnect().ConfigureAwait(false);
+                    {
+                        // TLS 핸드셰이크가 중간에 실패한 연결은 Disconnect가 끝나지
+                        // 않을 수 있으므로 3초 후 강제 정리한다.
+                        var disconnect = Task.Run(async () => await _client.Disconnect());
+                        await Task.WhenAny(disconnect, Task.Delay(TimeSpan.FromSeconds(3)));
+                    }
                 }
                 catch (Exception ex)
                 {
                     DebugLogger.Log($"[FtpProvider] Disconnect 중 오류 (무시): {ex.Message}");
                 }
-                _client.Dispose();
+                try { _client.Dispose(); } catch (Exception ex)
+                {
+                    DebugLogger.Log($"[FtpProvider] Dispose 중 오류 (무시): {ex.Message}");
+                }
                 _client = null;
             }
             _connectLock.Dispose();

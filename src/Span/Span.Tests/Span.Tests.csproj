@@ -23,6 +23,9 @@
     <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
     <!-- ExtractOperation.cs의 CRC32 검증에 필요 (본 프로젝트를 직접 컴파일하므로 동일 참조 필요) -->
     <PackageReference Include="System.IO.Hashing" Version="8.0.0" />
+    <!-- Remote provider integration tests (localhost FTP/FTPS/SFTP) -->
+    <PackageReference Include="FluentFTP" Version="53.0.2" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
   </ItemGroup>
 
   <!--
@@ -62,6 +65,7 @@
     <Compile Include="..\Span\Helpers\ArchivePathHelper.cs" Link="Sources\Helpers\ArchivePathHelper.cs" />
     <Compile Include="..\Span\Helpers\UncPathHelper.cs" Link="Sources\Helpers\UncPathHelper.cs" />
     <Compile Include="..\Span\Helpers\FileVisibility.cs" Link="Sources\Helpers\FileVisibility.cs" />
+    <Compile Include="..\Span\Helpers\RangeObservableCollection.cs" Link="Sources\Helpers\RangeObservableCollection.cs" />
     <!-- Issue #66 — OtterZip 네이티브 엔진 바인딩 (WinUI 의존 없음) -->
     <Compile Include="..\Span\Services\Archive\OtterZipNative.cs" Link="Sources\Services\Archive\OtterZipNative.cs" />
     <Compile Include="..\Span\Services\Archive\OtterZipArchiveHandle.cs" Link="Sources\Services\Archive\OtterZipArchiveHandle.cs" />
@@ -94,6 +98,13 @@
     <Compile Include="..\Span\Services\FolderContentCache.cs" Link="Sources\Services\FolderContentCache.cs" />
     <!-- Services - routing (pure C#) -->
     <Compile Include="..\Span\Services\FileSystemRouter.cs" Link="Sources\Services\FileSystemRouter.cs" />
+    <Compile Include="..\Span\Services\RemoteConnectionLock.cs" Link="Sources\Services\RemoteConnectionLock.cs" />
+    <Compile Include="..\Span\Services\FolderSyncService.cs" Link="Sources\Services\FolderSyncService.cs" />
+    <Compile Include="..\Span\Services\FtpProvider.cs" Link="Sources\Services\FtpProvider.cs" />
+    <Compile Include="..\Span\Services\SftpProvider.cs" Link="Sources\Services\SftpProvider.cs" />
+    <Compile Include="..\Span\Services\IResumableFileTransferProvider.cs" Link="Sources\Services\IResumableFileTransferProvider.cs" />
+    <Compile Include="..\Span\Models\RemoteTrustChallenge.cs" Link="Sources\Models\RemoteTrustChallenge.cs" />
+    <Compile Include="..\Span\Services\RemoteTrustRequiredException.cs" Link="Sources\Services\RemoteTrustRequiredException.cs" />
     <Compile Include="..\Span\Services\IFileSystemProvider.cs" Link="Sources\Services\IFileSystemProvider.cs" />
     <!-- Services - file watcher (pure C#) -->
     <Compile Include="..\Span\Services\FileSystemWatcherService.cs" Link="Sources\Services\FileSystemWatcherService.cs" />

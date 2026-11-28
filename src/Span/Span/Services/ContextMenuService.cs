@@ -341,8 +341,16 @@ namespace Span.Services
             if (isRemote)
             {
                 // ── Remote file menu (FTP/SFTP) ──
+                menu.Items.Add(CreateItem(_loc.Get("Open"), "\uE8E5", () => host.PerformOpen(file), "O"));
+                menu.Items.Add(CreateItem(_loc.Get("OpenWith"), "\uE7AC", () => _ = _shellService.OpenWithAsync(file.Path), "A"));
+                menu.Items.Add(new MenuFlyoutSeparator());
                 menu.Items.Add(CreateItem(_loc.Get("Cut"), "\uE8C6", () => host.PerformCut(file.Path), "X"));
                 menu.Items.Add(CreateItem(_loc.Get("Copy"), "\uE8C8", () => host.PerformCopy(file.Path), "C"));
+                if (host.CanTransferToOtherPane)
+                {
+                    menu.Items.Add(CreateItem(_loc.Get("CopyToOtherPane"), "\uE8C8", () => host.PerformCopyToOtherPane(file.Path)));
+                    menu.Items.Add(CreateItem(_loc.Get("MoveToOtherPane"), "\uE8C6", () => host.PerformMoveToOtherPane(file.Path)));
+                }
                 menu.Items.Add(new MenuFlyoutSeparator());
 
                 menu.Items.Add(CreateItem(_loc.Get("Delete"), "\uE74D", () => host.PerformDelete(file.Path, file.Name), "D"));
@@ -377,6 +385,11 @@ namespace Span.Services
                     menu.Items.Add(CreateItem(_loc.Get("Cut"), "\uE8C6", () => host.PerformCut(file.Path), "X"));
                 }
                 menu.Items.Add(CreateItem(_loc.Get("Copy"), "\uE8C8", () => host.PerformCopy(file.Path), "C"));
+                if (!isArchive && host.CanTransferToOtherPane)
+                {
+                    menu.Items.Add(CreateItem(_loc.Get("CopyToOtherPane"), "\uE8C8", () => host.PerformCopyToOtherPane(file.Path)));
+                    menu.Items.Add(CreateItem(_loc.Get("MoveToOtherPane"), "\uE8C6", () => host.PerformMoveToOtherPane(file.Path)));
+                }
                 menu.Items.Add(new MenuFlyoutSeparator());
 
                 if (!isArchive)
@@ -434,9 +447,12 @@ namespace Span.Services
             bool isArchive = Helpers.ArchivePathHelper.IsArchivePath(folder.Path);
 
             menu.Items.Add(CreateItem(_loc.Get("Open"), "\uE8E5", () => host.PerformOpen(folder), "O"));
-            if (!isRemote && !isArchive)
+            if (!isArchive)
             {
                 menu.Items.Add(CreateItem(_loc.Get("OpenInNewTab"), "\uE8A7", () => host.PerformOpenInNewTab(folder.Path), "T"));
+            }
+            if (!isRemote && !isArchive)
+            {
                 menu.Items.Add(CreateItem(_loc.Get("OpenTerminal"), "\uE756", () => host.PerformOpenTerminal(folder.Path), "E"));
 
                 // Issue #58: folder colour tag - settings ON + local fixed drive only
@@ -453,6 +469,16 @@ namespace Span.Services
                 menu.Items.Add(CreateItem(_loc.Get("Cut"), "\uE8C6", () => host.PerformCut(folder.Path), "X"));
             }
             menu.Items.Add(CreateItem(_loc.Get("Copy"), "\uE8C8", () => host.PerformCopy(folder.Path), "C"));
+            if (!isArchive && host.CanTransferToOtherPane)
+            {
+                menu.Items.Add(CreateItem(_loc.Get("CopyToOtherPane"), "\uE8C8", () => host.PerformCopyToOtherPane(folder.Path)));
+                menu.Items.Add(CreateItem(_loc.Get("MoveToOtherPane"), "\uE8C6", () => host.PerformMoveToOtherPane(folder.Path)));
+            }
+            if (!isArchive && host.CanSyncToOtherPane)
+            {
+                menu.Items.Add(CreateItem(_loc.Get("SyncToOtherPane"), "\uE895", () => host.PerformSyncToOtherPane(folder.Path)));
+                menu.Items.Add(CreateItem(_loc.Get("SyncFromOtherPane"), "\uE896", () => host.PerformSyncFromOtherPane(folder.Path)));
+            }
             if (!isArchive)
             {
                 var folderPaste = CreateItem(_loc.Get("Paste"), "\uE77F", () => host.PerformPaste(folder.Path), "V");
@@ -647,6 +673,11 @@ namespace Span.Services
                 var emptyPaste = CreateItem(_loc.Get("Paste"), "\uE77F", () => host.PerformPaste(folderPath), "V");
                 emptyPaste.IsEnabled = host.HasClipboardContent;
                 menu.Items.Add(emptyPaste);
+                if (host.CanSyncToOtherPane)
+                {
+                    menu.Items.Add(CreateItem(_loc.Get("SyncToOtherPane"), "\uE895", () => host.PerformSyncToOtherPane(folderPath)));
+                    menu.Items.Add(CreateItem(_loc.Get("SyncFromOtherPane"), "\uE896", () => host.PerformSyncFromOtherPane(folderPath)));
+                }
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
 

@@ -11,8 +11,17 @@ namespace Span.Services
     public interface IContextMenuHost
     {
         bool HasClipboardContent { get; }
+        /// <summary>분할 뷰에서 반대 패널로 전송할 수 있는 상태인지.</summary>
+        bool CanTransferToOtherPane { get; }
+        /// <summary>분할 뷰의 반대 패널로 폴더를 단방향 동기화할 수 있는지.</summary>
+        bool CanSyncToOtherPane { get; }
         void PerformCut(string path);
         void PerformCopy(string path);
+        void PerformCopyToOtherPane(string path);
+        void PerformMoveToOtherPane(string path);
+        void PerformSyncToOtherPane(string folderPath);
+        /// <summary>반대 패널의 폴더를 현재(클릭한) 폴더로 단방향 동기화한다.</summary>
+        void PerformSyncFromOtherPane(string folderPath);
         void PerformCopyPath(string path);
         void PerformPaste(string targetFolderPath);
         void PerformDelete(string path, string itemName);

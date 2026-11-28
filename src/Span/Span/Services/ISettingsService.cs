@@ -45,6 +45,10 @@ namespace Span.Services
         bool ShowWindowsShellExtras { get; set; }
         bool ShowShellExtensions { get; set; }
         bool ShowCopilotMenu { get; set; }
+        bool AutoUploadRemoteEdits { get; set; }
+
+        /// <summary>동시에 실행할 원격 전송 수(서버별 직렬화는 별도). 1~8.</summary>
+        int MaxConcurrentRemoteTransfers { get; set; }
 
         // Sidebar section visibility
         bool SidebarShowHome { get; set; }

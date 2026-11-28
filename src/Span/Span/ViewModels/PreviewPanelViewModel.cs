@@ -21,6 +21,7 @@ namespace Span.ViewModels
     public partial class PreviewPanelViewModel : ObservableObject, IDisposable
     {
         private readonly PreviewService _previewService;
+        private readonly RemoteFileOpenService? _remoteFileOpenService;
         private readonly GitStatusService? _gitService;
         private readonly ArchiveReaderService? _archiveReader;
         private readonly ISettingsService _settings;
@@ -30,6 +31,8 @@ namespace Span.ViewModels
         private Timer? _debounceTimer;
         private bool _disposed;
         private const int DebounceMs = 200;
+        private const long MaxRemotePreviewBytes = 64L * 1024 * 1024;
+        private const long MaxRemoteSniffBytes = 8L * 1024 * 1024;
 
         // --- State ---
 
@@ -118,6 +121,7 @@ namespace Span.ViewModels
 
             // Archive reader (optional)
             _archiveReader = App.Current.Services.GetService<ArchiveReaderService>();
+            _remoteFileOpenService = App.Current.Services.GetService<RemoteFileOpenService>();
 
             // Git 서비스 (optional — ShowGitIntegration이 꺼져 있으면 null)
             try
@@ -205,6 +209,45 @@ namespace Span.ViewModels
                         $"[Preview] archive entry: type={previewType}, size={item.SizeValue}, staged={staged ?? "(null)"}");
                     if (staged is null) previewType = PreviewType.Generic;
                     else previewPath = staged;
+                }
+                else if (!isFolder && FileSystemRouter.IsRemotePath(previewPath) &&
+                         _remoteFileOpenService != null)
+                {
+                    // 원격 파일은 읽기 전용 로컬 사본을 만든 뒤 기존 미리보기 로더를 재사용한다.
+                    // 알 수 없는 확장자는 작은 파일만 받아 텍스트 여부를 판별한다.
+                    long limit = previewType == PreviewType.Generic
+                        ? MaxRemoteSniffBytes
+                        : MaxRemotePreviewBytes;
+
+                    if (item.SizeValue > limit)
+                    {
+                        previewType = PreviewType.Generic;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            previewPath = await _remoteFileOpenService.DownloadToTempForReadAsync(
+                                previewPath, limit, ct);
+                            if (previewType == PreviewType.Generic)
+                                previewType = _previewService.GetPreviewType(previewPath, false);
+                            if (previewType == PreviewType.HexBinary && _settings != null
+                                && !_settings.ShowHexPreview)
+                            {
+                                previewType = PreviewType.Generic;
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            Helpers.DebugLogger.Log(
+                                $"[Preview] remote staging failed: {ex.Message}");
+                            previewType = PreviewType.Generic;
+                        }
+                    }
                 }
 
                 // Cloud-only files: avoid triggering download for text/pdf/hex

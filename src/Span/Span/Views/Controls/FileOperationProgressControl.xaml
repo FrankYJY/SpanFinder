@@ -9,28 +9,27 @@
     mc:Ignorable="d">
 
     <Grid>
-        <!-- Multi-operation list panel: shown when FileOperationManager has active operations.
-             SolidBackgroundFillColorQuarternaryBrush: 불투명 배경 사용 — 탐색기 콘텐츠 위에
-             오버레이되므로 반투명이면 텍스트 가독성이 떨어짐. 카드형 UI로 명확히 분리.
-             SpanAccentDimBrush: 탭과 동일한 액센트 테두리로 패널 존재감 강조. -->
+        <!-- Multi-operation list panel: shown when FileOperationManager has active operations
+             or the remote transfer queue has jobs. -->
         <Border x:Name="MultiOperationPanel"
                 Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}"
                 BorderBrush="{ThemeResource SpanAccentDimBrush}"
                 BorderThickness="1"
                 CornerRadius="8"
                 Padding="0"
-                Width="300"
+                Width="340"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Bottom"
                 Margin="0,0,16,8">
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/> <!-- Header -->
-                    <RowDefinition Height="Auto"/> <!-- Operation list -->
+                    <RowDefinition Height="Auto"/> <!-- Operations header -->
+                    <RowDefinition Height="Auto"/> <!-- Operations list -->
+                    <RowDefinition Height="Auto"/> <!-- Transfers section -->
                 </Grid.RowDefinitions>
 
                 <!-- Header -->
-                <Grid Grid.Row="0" Padding="16,10,16,8"
+                <Grid x:Name="OperationsHeader" Grid.Row="0" Padding="16,10,16,8"
                       Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -41,8 +40,6 @@
                                FontWeight="SemiBold" FontSize="13"
                                VerticalAlignment="Center"/>
 
-                    <!-- CursorHelper.IsHandCursor: WinUI 3 Button의 기본 커서는 Arrow.
-                         파일 작업 패널은 오버레이 UI이므로 클릭 가능 영역을 Hand 커서로 명시. -->
                     <Button x:Name="CancelAllButton" Grid.Column="1" Content="Cancel All"
                             FontSize="11" Padding="8,4"
                             helpers:CursorHelper.IsHandCursor="True"
@@ -79,7 +76,6 @@
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"/>
 
-                                    <!-- Percentage text -->
                                     <TextBlock Grid.Column="1"
                                                Visibility="{x:Bind IsNotIndeterminate, Mode=OneWay}"
                                                Text="{x:Bind PercentageText, Mode=OneWay}"
@@ -89,7 +85,6 @@
                                                VerticalAlignment="Center"
                                                Margin="8,0,4,0"/>
 
-                                    <!-- Pause/Resume button: Cancelling 상태에서 비활성화 -->
                                     <Button Grid.Column="2"
                                             Width="28" Height="28" Padding="0"
                                             helpers:CursorHelper.IsHandCursor="True"
@@ -101,7 +96,6 @@
                                         <FontIcon Glyph="{x:Bind PauseResumeIcon, Mode=OneWay}" FontSize="12"/>
                                     </Button>
 
-                                    <!-- Cancel button: Cancelling 상태에서 비활성화 (중복 클릭 방지) -->
                                     <Button Grid.Column="3"
                                             Width="28" Height="28" Padding="0"
                                             helpers:CursorHelper.IsHandCursor="True"
@@ -114,7 +108,6 @@
                                     </Button>
                                 </Grid>
 
-                                <!-- Row 1: Progress bar — Cancelling 시 ShowError=True (빨간색 표시) -->
                                 <ProgressBar Grid.Row="1"
                                              Value="{x:Bind Percentage, Mode=OneWay}"
                                              Maximum="100"
@@ -125,7 +118,6 @@
                                              CornerRadius="3"
                                              Margin="0,6,0,4"/>
 
-                                <!-- Row 2: Current file + file count -->
                                 <Grid Grid.Row="2" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -144,14 +136,12 @@
                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                                 </Grid>
 
-                                <!-- Row 3: Speed/Status + Remaining time -->
                                 <Grid Grid.Row="3" ColumnSpacing="8" Margin="0,2,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <!-- Cancelling 상태: "취소 중..." 텍스트 (IsRunning=false → SpeedText 숨김) -->
                                     <TextBlock Grid.Column="0"
                                                Text="{x:Bind StatusText, Mode=OneWay}"
                                                FontSize="12"
@@ -174,6 +164,206 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!-- Remote transfer queue -->
+                <Border x:Name="TransferSection" Grid.Row="2"
+                        BorderBrush="{ThemeResource SpanBorderSubtleBrush}"
+                        BorderThickness="0,1,0,0"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Padding="16,8,16,6"
+                              Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock x:Name="TransfersHeaderText" Grid.Column="0" Text="Transfers"
+                                       FontWeight="SemiBold" FontSize="13"
+                                       VerticalAlignment="Center"/>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                <Button x:Name="TransfersPauseAllButton"
+                                        FontSize="10" Padding="6,3"
+                                        helpers:CursorHelper.IsHandCursor="True"
+                                        Content="Pause All"
+                                        Click="OnTransferPauseAllClick"
+                                        Style="{StaticResource DefaultButtonStyle}"/>
+                                <Button x:Name="TransfersRetryFailedButton"
+                                        FontSize="10" Padding="6,3"
+                                        helpers:CursorHelper.IsHandCursor="True"
+                                        Content="Retry Failed"
+                                        Click="OnTransferRetryFailedClick"
+                                        Style="{StaticResource DefaultButtonStyle}"/>
+                                <Button x:Name="TransfersClearButton"
+                                        FontSize="10" Padding="6,3"
+                                        helpers:CursorHelper.IsHandCursor="True"
+                                        Content="Clear"
+                                        Click="OnTransferClearClick"
+                                        Style="{StaticResource DefaultButtonStyle}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <ListView Grid.Row="1" x:Name="TransfersList"
+                                  MaxHeight="300"
+                                  SelectionMode="None"
+                                  Background="Transparent"
+                                  BorderThickness="0"
+                                  Padding="0,4,0,4">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="MinHeight" Value="0"/>
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="services:TransferJob">
+                                        <Grid Padding="16,8" ColumnSpacing="8">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+
+                                            <!-- Row 0: direction + name + percentage + buttons -->
+                                            <Grid Grid.Row="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Orientation="Vertical" Spacing="1"
+                                                            ToolTipService.ToolTip="{x:Bind PathTooltip}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="{x:Bind DirectionGlyph}"
+                                                                   FontSize="12"
+                                                                   Foreground="{ThemeResource SpanAccentBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{x:Bind DisplayName}"
+                                                                   FontSize="13" FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{x:Bind RouteSummary}"
+                                                               FontSize="10"
+                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Margin="18,0,0,0"/>
+                                                </StackPanel>
+
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{x:Bind PercentageText, Mode=OneWay}"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource SpanAccentBrush}"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,4,0"/>
+
+                                                <Button Grid.Column="2"
+                                                        Width="26" Height="26" Padding="0"
+                                                        helpers:CursorHelper.IsHandCursor="True"
+                                                        ToolTipService.ToolTip="{x:Bind PauseResumeTooltip, Mode=OneWay}"
+                                                        IsEnabled="{x:Bind CanPauseOrResume, Mode=OneWay}"
+                                                        Tag="{x:Bind Id}"
+                                                        Click="OnTransferPauseResumeClick"
+                                                        Style="{StaticResource SubtleButtonStyle}">
+                                                    <FontIcon Glyph="{x:Bind PauseResumeIcon, Mode=OneWay}" FontSize="11"/>
+                                                </Button>
+
+                                                <Button Grid.Column="3"
+                                                        Width="26" Height="26" Padding="0"
+                                                        helpers:CursorHelper.IsHandCursor="True"
+                                                        ToolTipService.ToolTip="{x:Bind RetryTooltip}"
+                                                        Visibility="{x:Bind RetryVisibility, Mode=OneWay}"
+                                                        Tag="{x:Bind Id}"
+                                                        Click="OnTransferRetryClick"
+                                                        Style="{StaticResource SubtleButtonStyle}">
+                                                    <FontIcon Glyph="&#xE72C;" FontSize="11"/>
+                                                </Button>
+
+                                                <Button Grid.Column="4"
+                                                        Width="26" Height="26" Padding="0"
+                                                        helpers:CursorHelper.IsHandCursor="True"
+                                                        ToolTipService.ToolTip="{x:Bind CancelTooltip}"
+                                                        IsEnabled="{x:Bind CanCancel, Mode=OneWay}"
+                                                        Tag="{x:Bind Id}"
+                                                        Click="OnTransferCancelClick"
+                                                        Style="{StaticResource SubtleButtonStyle}">
+                                                    <FontIcon Glyph="&#xE711;" FontSize="11"/>
+                                                </Button>
+                                            </Grid>
+
+                                            <ProgressBar Grid.Row="1"
+                                                         Value="{x:Bind Percentage, Mode=OneWay}"
+                                                         Maximum="100"
+                                                         IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                                                         ShowPaused="{x:Bind IsPaused, Mode=OneWay}"
+                                                         ShowError="{x:Bind IsFailed, Mode=OneWay}"
+                                                         Height="6"
+                                                         CornerRadius="3"
+                                                         Margin="0,6,0,4"/>
+
+                                            <Grid Grid.Row="2" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{x:Bind StatusText, Mode=OneWay}"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"/>
+
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{x:Bind SizeText, Mode=OneWay}"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                            </Grid>
+
+                                            <Grid Grid.Row="3" ColumnSpacing="8" Margin="0,2,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                                                           Visibility="{x:Bind ErrorVisibility, Mode=OneWay}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap"
+                                                           MaxLines="2"
+                                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8"
+                                                            Visibility="{x:Bind IsRunning, Mode=OneWay}">
+                                                    <TextBlock Text="{x:Bind SpeedText, Mode=OneWay}"
+                                                               FontSize="12"
+                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                                </StackPanel>
+
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{x:Bind EtaText, Mode=OneWay}"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           Visibility="{x:Bind IsRunning, Mode=OneWay}"/>
+                                            </Grid>
+                                        </Grid>
+                                    </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
             </Grid>
         </Border>
     </Grid>

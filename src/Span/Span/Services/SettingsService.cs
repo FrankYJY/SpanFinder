@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
 using Windows.Storage;
 
 namespace Span.Services;
@@ -8,10 +10,14 @@ namespace Span.Services;
 /// 앱 설정 서비스 구현. Windows ApplicationData.LocalSettings를 래핑하여
 /// 테마, 뷰 모드, 탭, 개발자 옵션 등 모든 앱 설정을 관리한다.
 /// 설정 변경 시 SettingChanged 이벤트를 발행하여 실시간 반영을 지원.
+/// MSIX 패키지 ID가 없는 개발 실행에서는 LocalAppData\Span\settings.json으로 대체한다.
 /// </summary>
 public class SettingsService : ISettingsService
 {
-    private readonly ApplicationDataContainer _localSettings;
+    private readonly ApplicationDataContainer? _localSettings;
+    private readonly Dictionary<string, object>? _fallbackValues;
+    private readonly string? _fallbackSettingsPath;
+    private readonly object _fallbackSync = new();
 
     public event Action<string, object?>? SettingChanged;
 
@@ -30,19 +36,21 @@ public class SettingsService : ISettingsService
 
     public SettingsService()
     {
+        ApplicationDataContainer? settings = null;
+
         try
         {
-            _localSettings = ApplicationData.Current.LocalSettings;
+            settings = ApplicationData.Current.LocalSettings;
 
             // Probe read to detect corrupted container early
-            _ = _localSettings.Values.Count;
+            _ = settings.Values.Count;
         }
         catch (Exception ex)
         {
-            Helpers.DebugLogger.Log($"[SettingsService] LocalSettings corrupted, attempting selective recovery: {ex.Message}");
+            Helpers.DebugLogger.Log($"[SettingsService] LocalSettings unavailable, attempting selective recovery: {ex.Message}");
             try
             {
-                _localSettings = ApplicationData.Current.LocalSettings;
+                settings = ApplicationData.Current.LocalSettings;
 
                 // v1.5.2 (Discussion #30): 핵심 키 백업 → Clear → 복원.
                 // 이전 동작은 Wipe 후 모든 사용자 설정(온보딩 완료 플래그 포함)을 잃어
@@ -52,24 +60,137 @@ public class SettingsService : ISettingsService
                 {
                     try
                     {
-                        if (_localSettings.Values.TryGetValue(key, out var v) && v != null)
+                        if (settings.Values.TryGetValue(key, out var v) && v != null)
                             preserved[key] = v;
                     }
                     catch { /* 키 read 실패 — 해당 키만 건너뜀 */ }
                 }
 
-                _localSettings.Values.Clear();
+                settings.Values.Clear();
 
                 foreach (var kvp in preserved)
                 {
-                    try { _localSettings.Values[kvp.Key] = kvp.Value; } catch { }
+                    try { settings.Values[kvp.Key] = kvp.Value; } catch { }
                 }
                 Helpers.DebugLogger.Log($"[SettingsService] Restored {preserved.Count}/{_criticalKeysToPreserve.Length} critical keys after wipe");
             }
             catch (Exception innerEx)
             {
-                // Last resort — settings will be empty but app won't crash
-                Helpers.DebugLogger.Log($"[SettingsService] Selective recovery failed: {innerEx.Message}");
+                // 패키지 ID가 없는 개발 실행: LocalSettings 대신 JSON 파일을 사용한다.
+                // 설정이 사라지면 세션 복원/자동 업로드 등 모든 사용자 선택이 초기화되므로
+                // 앱이 뜨는 것만으로는 부족하다.
+                Helpers.DebugLogger.Log($"[SettingsService] LocalSettings unavailable, using JSON fallback: {innerEx.Message}");
+                settings = null;
+            }
+        }
+
+        _localSettings = settings;
+
+        if (settings == null)
+        {
+            _fallbackSettingsPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Span",
+                "settings.json");
+            _fallbackValues = LoadFallbackSettings(_fallbackSettingsPath);
+        }
+    }
+
+    private static Dictionary<string, object> LoadFallbackSettings(string path)
+    {
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        try
+        {
+            if (!File.Exists(path)) return values;
+
+            var json = File.ReadAllText(path);
+            var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+            if (raw == null) return values;
+
+            foreach (var (key, element) in raw)
+            {
+                object? value = element.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.String => element.GetString(),
+                    JsonValueKind.Number when element.TryGetInt32(out int i) => i,
+                    JsonValueKind.Number when element.TryGetInt64(out long l) => l,
+                    JsonValueKind.Number when element.TryGetDouble(out double d) => d,
+                    JsonValueKind.Null => null,
+                    _ => element.GetRawText()
+                };
+
+                if (value != null)
+                    values[key] = value;
+            }
+        }
+        catch (Exception ex)
+        {
+            Helpers.DebugLogger.Log($"[SettingsService] Fallback settings load failed: {ex.Message}");
+        }
+
+        return values;
+    }
+
+    private bool TryGetRaw(string key, out object? value)
+    {
+        if (_localSettings != null)
+            return _localSettings.Values.TryGetValue(key, out value);
+
+        if (_fallbackValues != null && _fallbackValues.TryGetValue(key, out var stored))
+        {
+            value = stored;
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
+    private void WriteRaw(string key, object? value)
+    {
+        if (_localSettings != null)
+        {
+            _localSettings.Values[key] = value;
+            return;
+        }
+
+        if (_fallbackValues == null || value == null) return;
+
+        _fallbackValues[key] = value;
+        PersistFallbackSettings();
+    }
+
+    private void RemoveRaw(string key)
+    {
+        if (_localSettings != null)
+        {
+            try { _localSettings.Values.Remove(key); } catch { }
+            return;
+        }
+
+        if (_fallbackValues == null) return;
+        if (_fallbackValues.Remove(key))
+            PersistFallbackSettings();
+    }
+
+    private void PersistFallbackSettings()
+    {
+        if (_fallbackSettingsPath == null || _fallbackValues == null) return;
+
+        lock (_fallbackSync)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_fallbackSettingsPath)!);
+                string tempPath = _fallbackSettingsPath + ".tmp";
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(_fallbackValues));
+                File.Move(tempPath, _fallbackSettingsPath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[SettingsService] Fallback settings save failed: {ex.Message}");
             }
         }
     }
@@ -80,14 +201,14 @@ public class SettingsService : ISettingsService
     {
         try
         {
-            if (_localSettings.Values.TryGetValue(key, out var value) && value is T typed)
+            if (TryGetRaw(key, out var value) && value is T typed)
                 return typed;
         }
         catch (Exception ex)
         {
             Helpers.DebugLogger.Log($"[SettingsService] Error reading '{key}': {ex.Message}");
             // Remove corrupted key
-            try { _localSettings.Values.Remove(key); } catch { }
+            RemoveRaw(key);
         }
         return defaultValue;
     }
@@ -96,8 +217,8 @@ public class SettingsService : ISettingsService
     {
         try
         {
-            var old = _localSettings.Values.ContainsKey(key) ? _localSettings.Values[key] : null;
-            _localSettings.Values[key] = value;
+            object? old = TryGetRaw(key, out var existing) ? existing : null;
+            WriteRaw(key, value);
 
             if (!Equals(old, value))
                 SettingChanged?.Invoke(key, value);
@@ -349,6 +470,26 @@ public class SettingsService : ISettingsService
     {
         get => Get("ShowCopilotMenu", false);
         set => Set("ShowCopilotMenu", value);
+    }
+
+    /// <summary>
+    /// 원격 파일을 로컬 앱으로 열었을 때, 로컬 저장 내용을 서버로 자동 업로드한다.
+    /// Xftp의 Direct Edit에 대응하며, 끄면 "열기"만 하고 업로드는 하지 않는다.
+    /// </summary>
+    public bool AutoUploadRemoteEdits
+    {
+        get => Get("AutoUploadRemoteEdits", true);   // 기본값 ON (Xftp Direct Edit와 동일한 동작)
+        set => Set("AutoUploadRemoteEdits", value);
+    }
+
+    /// <summary>
+    /// 동시에 실행할 원격 전송 작업 수. 같은 서버 작업은 이 값과 무관하게
+    /// 연결 단위 잠금으로 순차 실행된다.
+    /// </summary>
+    public int MaxConcurrentRemoteTransfers
+    {
+        get => Math.Clamp(Get("MaxConcurrentRemoteTransfers", 2), 1, 8);
+        set => Set("MaxConcurrentRemoteTransfers", Math.Clamp(value, 1, 8));
     }
 
     // ── General ──

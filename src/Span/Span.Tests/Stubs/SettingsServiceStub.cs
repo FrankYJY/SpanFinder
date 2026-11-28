@@ -56,6 +56,8 @@ public class SettingsServiceStub : ISettingsService
     public bool ShowWindowsShellExtras { get; set; } = true;
     public bool ShowShellExtensions { get; set; }
     public bool ShowCopilotMenu { get; set; }
+    public bool AutoUploadRemoteEdits { get; set; } = true;
+    public int MaxConcurrentRemoteTransfers { get; set; } = 2;
     public bool SidebarShowHome { get; set; } = true;
     public bool SidebarShowFavorites { get; set; } = true;
     public bool SidebarShowLocalDrives { get; set; } = true;

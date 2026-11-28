@@ -194,6 +194,34 @@ namespace Span.ViewModels
             Helpers.DebugLogger.Log($"[ExecuteFileOperationAsync] START - Operation: {operation.Description}, TargetColumnIndex: {targetColumnIndex}");
             Helpers.DebugLogger.Log($"[ExecuteFileOperationAsync] Columns: {string.Join(" > ", ActiveExplorer?.Columns?.Select(c => c.Name) ?? Array.Empty<string>())}");
 
+            // 원격 경로가 포함된 Copy/Move는 전용 전송 큐로 보낸다.
+            // 큐는 파일 단위 재개(.spanpart), 동시성 제한, 일시정지/재시도 UI를 제공한다.
+            if (operation is CopyFileOperation remoteCopy && remoteCopy.HasRemotePaths)
+            {
+                await EnqueueRemoteTransferAsync(
+                    remoteCopy.SourcePaths,
+                    remoteCopy.DestinationDirectory,
+                    isMove: false,
+                    remoteCopy.ConflictResolution,
+                    remoteCopy.ApplyToAll,
+                    remoteCopy.Description,
+                    targetColumnIndex);
+                return;
+            }
+
+            if (operation is MoveFileOperation remoteMove && remoteMove.HasRemotePaths)
+            {
+                await EnqueueRemoteTransferAsync(
+                    remoteMove.SourcePaths,
+                    remoteMove.DestinationDirectory,
+                    isMove: true,
+                    remoteMove.ConflictResolution,
+                    remoteMove.ApplyToAll,
+                    remoteMove.Description,
+                    targetColumnIndex);
+                return;
+            }
+
             // Copy/Move/Delete operations go through the FileOperationManager for concurrent
             // execution with progress UI + cancel support. Other operations use the legacy path.
             // Issue #61: Delete 추가 — 기존 레거시 경로의 진행률 ViewModel은 화면에 바인딩되지
@@ -249,6 +277,99 @@ namespace Span.ViewModels
             }
 
             Helpers.DebugLogger.Log($"[ExecuteFileOperationAsync] ===== COMPLETE =====");
+        }
+
+        /// <summary>
+        /// 원격 전송 큐에 작업을 넣고, 완료 시 폴더 갱신/토스트/로그를 처리한다.
+        /// 큐 등록 자체는 완료를 기다리지 않는다(기존 Copy/Move의 논블로킹 동작 유지).
+        /// </summary>
+        private async Task EnqueueRemoteTransferAsync(
+            IReadOnlyList<string> sourcePaths,
+            string destinationDirectory,
+            bool isMove,
+            ConflictResolution conflictResolution,
+            bool applyToAll,
+            string description,
+            int? targetColumnIndex)
+        {
+            var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+
+            try
+            {
+                await _remoteTransferQueue.EnqueueAsync(
+                    sourcePaths, destinationDirectory, isMove,
+                    conflictResolution, applyToAll, description, dispatcherQueue,
+                    onCompleted: (batch, result) =>
+                    {
+                        if (dispatcherQueue == null) return;
+
+                        if (!dispatcherQueue.TryEnqueue(async () =>
+                        {
+                            await ApplyRemoteTransferCompletionAsync(
+                                batch, result, targetColumnIndex);
+                        }))
+                        {
+                            Helpers.DebugLogger.Log(
+                                "[RemoteTransfer] Dispatcher unavailable — skipped completion UI");
+                        }
+                    });
+            }
+            catch (OperationCanceledException)
+            {
+                ShowToast(_loc.Get("Toast_OperationCancelled"));
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[RemoteTransfer] Enqueue failed: {ex.Message}");
+                ShowError(string.Format(
+                    _loc.Get("Error_RemoteGeneric") ?? "Remote error: {0}", ex.Message));
+            }
+        }
+
+        internal async Task ApplyRemoteTransferCompletionAsync(
+            RemoteTransferBatch batch,
+            OperationResult result,
+            int? targetColumnIndex)
+        {
+            try
+            {
+                _actionLogService.LogOperation(new Models.ActionLogEntry
+                {
+                    OperationType = batch.IsMove ? "Move" : "Copy",
+                    Description = batch.Description,
+                    Success = result.Success,
+                    ErrorMessage = result.ErrorMessage,
+                    SourcePaths = batch.SourcePaths.ToList(),
+                    ItemCount = batch.Jobs.Count(j => !j.WasSkipped),
+                    DestinationPath = batch.DestinationDirectory
+                });
+
+                var refreshed = new HashSet<int>();
+                if (batch.IsMove)
+                    refreshed = await RefreshSourceColumnsForPaths(batch.SourcePaths);
+
+                int targetIndex = targetColumnIndex ?? 0;
+                if (!refreshed.Contains(targetIndex))
+                    await RefreshCurrentFolderAsync(targetColumnIndex);
+                await RefreshOppositeExplorerAsync();
+
+                if (batch.WasCancelled && batch.FailedCount == 0)
+                {
+                    ShowToast(_loc.Get("Toast_OperationCancelled"));
+                }
+                else if (result.Success)
+                {
+                    ShowToast(string.Format(_loc.Get("Toast_Completed"), batch.Description));
+                }
+                else
+                {
+                    ShowError(result.ErrorMessage ?? _loc.Get("Toast_OperationFailed"));
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[RemoteTransfer] Completion UI failed: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -426,15 +547,29 @@ namespace Span.ViewModels
         /// 리프레시한 컬럼 인덱스 집합을 반환하여 후속 RefreshCurrentFolderAsync에서
         /// 동일 컬럼 중복 리프레시를 방지.
         /// </summary>
-        private async Task<HashSet<int>> RefreshSourceColumnsForMove(MoveFileOperation moveOp)
+        private Task<HashSet<int>> RefreshSourceColumnsForMove(MoveFileOperation moveOp)
+            => RefreshSourceColumnsForPaths(moveOp.SourcePaths);
+
+        private static string? GetParentPath(string path)
+        {
+            if (FileSystemRouter.IsRemotePath(path))
+            {
+                int slash = path.LastIndexOf('/');
+                return slash > 0 ? path[..slash] : null;
+            }
+
+            return System.IO.Path.GetDirectoryName(path);
+        }
+
+        private async Task<HashSet<int>> RefreshSourceColumnsForPaths(IEnumerable<string> sourcePaths)
         {
             var refreshed = new HashSet<int>();
             var explorer = ActiveExplorer;
             if (explorer?.Columns == null) return refreshed;
 
-            // Collect unique source folder paths
-            var sourceFolders = moveOp.SourcePaths
-                .Select(p => System.IO.Path.GetDirectoryName(p))
+            // Collect unique source folder paths (local and remote)
+            var sourceFolders = sourcePaths
+                .Select(GetParentPath)
                 .Where(d => !string.IsNullOrEmpty(d))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -478,7 +613,7 @@ namespace Span.ViewModels
         /// Copy/Move/Undo/Redo 완료 후 소스·대상 양쪽이 모두 최신 상태를 반영하도록 한다.
         /// columnIndex=0으로 호출하면 cascade 로직에 의해 모든 후속 컬럼도 리프레시됨.
         /// </summary>
-        private async Task RefreshOppositeExplorerAsync()
+        internal async Task RefreshOppositeExplorerAsync()
         {
             if (!IsSplitViewEnabled) return;
 

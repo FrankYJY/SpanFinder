@@ -40,6 +40,15 @@ public class MoveFileOperation : IFileOperation, IPausableOperation
     /// <summary>Gets the source paths for this move operation (used for post-move source column refresh).</summary>
     public IReadOnlyList<string> SourcePaths => _sourcePaths;
 
+    /// <summary>원격 경로가 포함된 작업인지. 전송 큐로 라우팅하는 데 사용한다.</summary>
+    public bool HasRemotePaths => _hasRemotePaths;
+
+    /// <summary>사용자가 선택한 충돌 해결 방식.</summary>
+    public ConflictResolution ConflictResolution => _conflictResolution;
+
+    /// <summary>충돌 해결 방식을 모든 항목에 적용할지 여부.</summary>
+    public bool ApplyToAll => _applyToAll;
+
     /// <inheritdoc/>
     public string Description => _sourcePaths.Count == 1
         ? string.Format(L("Op_MoveSingle"), FileOperationHelpers.GetFileName(_sourcePaths[0]), FileOperationHelpers.GetFileName(_destinationDirectory))

@@ -26,6 +26,15 @@ namespace Span.Models
         SshKey
     }
 
+    /// <summary>FTPS TLS 협상 방식.</summary>
+    public enum FtpsEncryptionMode
+    {
+        /// <summary>AUTH TLS로 업그레이드(일반적으로 21번 포트).</summary>
+        Explicit,
+        /// <summary>처음부터 TLS로 연결(일반적으로 990번 포트).</summary>
+        Implicit
+    }
+
     /// <summary>
     /// 원격 연결(SFTP/FTP/FTPS/SMB) 설정 정보.
     /// <see cref="Services.ConnectionManagerService"/>가 JSON으로 영속화하며,
@@ -50,6 +59,9 @@ namespace Span.Models
 
         /// <summary>접속 사용자명.</summary>
         public string Username { get; set; } = string.Empty;
+
+        /// <summary>FTPS 전용: Explicit(21) 또는 Implicit(990) TLS 모드.</summary>
+        public FtpsEncryptionMode FtpsMode { get; set; } = FtpsEncryptionMode.Explicit;
 
         /// <summary>인증 방식 (비밀번호 또는 SSH 키).</summary>
         public AuthMethod AuthMethod { get; set; } = AuthMethod.Password;
@@ -79,7 +91,7 @@ namespace Span.Models
         public string? TrustedHostKeyFingerprint { get; set; }
 
         /// <summary>
-        /// 프로토콜별 기본 포트 번호를 반환한다.
+        /// 프로토콜별 기본 포트 번호를 반환한다. 기존 호출 호환을 위해 FTPS 단일 인자는 990을 유지한다.
         /// </summary>
         public static int GetDefaultPort(RemoteProtocol protocol) => protocol switch
         {
@@ -89,6 +101,13 @@ namespace Span.Models
             RemoteProtocol.SMB => 445,
             _ => 22
         };
+
+        /// <summary>FTPS 모드까지 고려한 기본 포트(Explicit=21, Implicit=990).</summary>
+        public static int GetDefaultPort(
+            RemoteProtocol protocol,
+            FtpsEncryptionMode ftpsMode) => protocol == RemoteProtocol.FTPS
+            ? (ftpsMode == FtpsEncryptionMode.Implicit ? 990 : 21)
+            : GetDefaultPort(protocol);
 
         /// <summary>
         /// 연결 정보를 URI 문자열로 변환한다. SMB는 UNC 경로, 나머지는 "protocol://user@host:port/path" 형식.
