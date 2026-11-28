@@ -7,7 +7,7 @@ Fork: `https://github.com/FrankYJY/SpanFinder.git`
 
 ## Read this first
 
-This snapshot is **committed and pushed to the fork's `origin/main`**. On the
+This snapshot is **committed and pushed to the fork's `origin/main` (commit `79cc75a`)**. On the
 target machine use GitHub as the source of truth:
 
 ```powershell
@@ -241,7 +241,7 @@ remote file prompts Overwrite remote / Keep remote.
   undesired.
 - `docs/` is gitignored. The tracked roadmap lives at
   `REMOTE_WORKFLOW_ROADMAP.md`.
-- The handoff work was committed and pushed to `origin/main` on 2026-11-28.
+- The handoff work was committed and pushed to `origin/main` (commit `79cc75a`) on 2026-11-28.
 
 ## Suggested first actions for the next agent
 

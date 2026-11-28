@@ -8,7 +8,7 @@ metadata:
   modified: 2026-11-28T03:32:28.676Z
 ---
 
-The remote-workflow work is **committed and pushed to `origin/main`** of `https://github.com/FrankYJY/SpanFinder.git` (2026-11-28). On another machine the normal path is:
+The remote-workflow work is **committed and pushed to `origin/main` (commit `79cc75a`)** of `https://github.com/FrankYJY/SpanFinder.git` (2026-11-28). On another machine the normal path is:
 
 ```powershell
 git clone https://github.com/FrankYJY/SpanFinder.git
