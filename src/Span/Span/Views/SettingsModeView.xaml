@@ -2135,6 +2135,20 @@
                             <TextBlock x:Name="SupportDesc" Text="SPAN Finder는 무료 오픈소스 프로젝트입니다. 개발을 응원해 주시면 큰 힘이 됩니다!"
                                        FontSize="12" Foreground="{ThemeResource SpanTextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
+                            <!-- 이 빌드는 포크이므로 후원 대상이 원작자임을 명시 -->
+                            <Border Background="{ThemeResource SpanBgLayer1Brush}" CornerRadius="8"
+                                    Padding="12" Margin="0,0,0,12">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE946;" FontSize="14"
+                                              Foreground="{ThemeResource SpanAccentBrush}"
+                                              VerticalAlignment="Top" Margin="0,2,0,0"/>
+                                    <TextBlock x:Name="SupportForkNotice"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource SpanTextSecondaryBrush}"
+                                               TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
                             <!-- GitHub Sponsors -->
                             <Border Style="{StaticResource SettingsCardBorder}">
                                 <Grid>

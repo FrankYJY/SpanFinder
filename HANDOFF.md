@@ -54,8 +54,12 @@ untracked remote-workflow files are present.
   chevron next to Settings. Collapsed state and width persist through
   `SettingsService` (`SidebarCollapsed`, `SidebarWidth`), migrating the old
   `CustomSidebarWidth` ApplicationData value once.
+- **The Support section now states that its links go to the original author**
+  (LumiBear Studio), not to this fork, so donations are not mistaken as
+  funding fork-specific work.
 - Verified on this machine: app build 0 errors; 971 tests passed, 12 skipped;
-  unpackaged smoke test confirmed sidebar collapse/expand and persistence.
+  unpackaged smoke test confirmed sidebar collapse/expand, persistence, and the
+  localized support notice.
 
 ## What is implemented
 

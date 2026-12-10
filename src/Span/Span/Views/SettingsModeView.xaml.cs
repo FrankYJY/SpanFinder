@@ -877,6 +877,8 @@ public sealed partial class SettingsModeView : UserControl
             // Support Development
             SupportTitle.Text = _loc.Get("Settings_SupportTitle") ?? "Support Development";
             SupportDesc.Text = _loc.Get("Settings_SupportDesc") ?? "SPAN Finder is a free open-source project. Your support means a lot!";
+            SupportForkNotice.Text = _loc.Get("Settings_SupportForkNotice")
+                ?? "These support links go to the original SPAN Finder author (LumiBear Studio), not to this fork.";
             SupportGitHubDesc.Text = _loc.Get("Settings_SupportGitHubDesc") ?? "Sponsor on GitHub";
             SupportStoreTitle.Text = _loc.Get("Settings_SupportStoreTitle") ?? "Microsoft Store";
             SupportStoreDesc.Text = _loc.Get("Settings_SupportStoreDesc") ?? "Support via Store purchase";
