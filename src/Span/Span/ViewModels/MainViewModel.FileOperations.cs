@@ -5,6 +5,7 @@ using Span.Services;
 using Span.Services.FileOperations;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Span.ViewModels
@@ -609,6 +610,24 @@ namespace Span.ViewModels
         public DateTime LastExplicitRefreshTime { get; internal set; }
 
         /// <summary>
+        /// Miller 컬럼의 경로가 아직 존재하는지 확인한다. 원격 경로는
+        /// Directory.Exists가 항상 false이고, provider의 IsDirectoryAsync도
+        /// 일시적 네트워크 오류를 false로 삼키므로 여기서 컬럼을 제거하지 않는다.
+        /// (전송 완료 직후 SFTP 컬럼이 통째로 사라지던 버그의 원인)
+        /// 원격 폴더가 실제로 사라졌다면 ReloadAsync가 컬럼 안에 오류를 표시한다.
+        /// </summary>
+        private static bool ColumnTargetExists(string path)
+        {
+            if (Helpers.ArchivePathHelper.IsArchivePath(path))
+                return Helpers.ArchivePathHelper.ArchiveFileExists(path);
+
+            if (FileSystemRouter.IsRemotePath(path))
+                return true;
+
+            return System.IO.Directory.Exists(path);
+        }
+
+        /// <summary>
         /// Split View 활성 시 반대쪽 패널의 모든 컬럼을 리프레시.
         /// Copy/Move/Undo/Redo 완료 후 소스·대상 양쪽이 모두 최신 상태를 반영하도록 한다.
         /// columnIndex=0으로 호출하면 cascade 로직에 의해 모든 후속 컬럼도 리프레시됨.
@@ -666,9 +685,7 @@ namespace Span.ViewModels
                 // false다. 그대로 두면 압축 안에서 복사해 붙여넣을 때마다 열어 둔 아카이브
                 // 컬럼이 닫혀 화면이 튄다(실측 확인). 근거가 되는 아카이브 파일이 남아 있으면
                 // 유효한 컬럼이다.
-                bool columnTargetExists = Helpers.ArchivePathHelper.IsArchivePath(col.Path)
-                    ? Helpers.ArchivePathHelper.ArchiveFileExists(col.Path)
-                    : System.IO.Directory.Exists(col.Path);
+                bool columnTargetExists = ColumnTargetExists(col.Path);
 
                 if (!columnTargetExists)
                 {

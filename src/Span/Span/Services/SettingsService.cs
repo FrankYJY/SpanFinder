@@ -424,6 +424,10 @@ public class SettingsService : ISettingsService
     public bool SidebarShowNetwork { get => Get("SidebarShowNetwork", true); set => Set("SidebarShowNetwork", value); }
     public bool SidebarShowRecycleBin { get => Get("SidebarShowRecycleBin", true); set => Set("SidebarShowRecycleBin", value); }
 
+    // ── Sidebar layout ──
+    public bool SidebarCollapsed { get => Get("SidebarCollapsed", false); set => Set("SidebarCollapsed", value); }
+    public int SidebarWidth { get => Get("SidebarWidth", 200); set => Set("SidebarWidth", value); }
+
     public bool ShowDeveloperMenu
     {
         get => Get("ShowDeveloperMenu", false);

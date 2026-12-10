@@ -34,6 +34,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
                     <TextBlock x:Name="HeaderText" Grid.Column="0" Text="File Operations"
@@ -45,6 +46,14 @@
                             helpers:CursorHelper.IsHandCursor="True"
                             Command="{x:Bind ViewModel.CancelAllCommand}"
                             Style="{StaticResource DefaultButtonStyle}"/>
+
+                    <Button x:Name="OperationsMinimizeButton" Grid.Column="2"
+                            Width="26" Height="26" Padding="0" Margin="6,0,0,0"
+                            helpers:CursorHelper.IsHandCursor="True"
+                            Click="OnMinimizePanelClick"
+                            Style="{StaticResource SubtleButtonStyle}">
+                        <FontIcon Glyph="&#xE70D;" FontSize="11"/>
+                    </Button>
                 </Grid>
 
                 <!-- Operation items -->
@@ -206,6 +215,13 @@
                                         Content="Clear"
                                         Click="OnTransferClearClick"
                                         Style="{StaticResource DefaultButtonStyle}"/>
+                                <Button x:Name="TransfersMinimizeButton"
+                                        Width="26" Height="26" Padding="0"
+                                        helpers:CursorHelper.IsHandCursor="True"
+                                        Click="OnMinimizePanelClick"
+                                        Style="{StaticResource SubtleButtonStyle}">
+                                    <FontIcon Glyph="&#xE70D;" FontSize="11"/>
+                                </Button>
                             </StackPanel>
                         </Grid>
 
@@ -364,6 +380,26 @@
                         </ListView>
                     </Grid>
                 </Border>
+
+                <!-- Collapsed panel bar -->
+                <Button x:Name="CollapsedPanelButton" Grid.RowSpan="3"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="12,8"
+                        helpers:CursorHelper.IsHandCursor="True"
+                        Click="OnExpandPanelClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE70E;" FontSize="12"
+                                  Foreground="{ThemeResource SpanAccentBrush}"/>
+                        <TextBlock x:Name="CollapsedPanelText"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
     </Grid>

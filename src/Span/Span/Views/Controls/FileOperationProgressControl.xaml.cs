@@ -20,6 +20,7 @@ public sealed partial class FileOperationProgressControl : UserControl
     private LocalizationService? _loc;
     private FileOperationManager? _boundManager;
     private RemoteTransferQueueService? _transferQueue;
+    private bool _isPanelMinimized;
 
     public FileOperationProgressControl()
     {
@@ -174,16 +175,66 @@ public sealed partial class FileOperationProgressControl : UserControl
     {
         bool hasOperations = _boundManager?.ActiveOperations.Count > 0;
         bool hasTransfers = _transferQueue?.Jobs.Count > 0;
+        bool hasAny = hasOperations || hasTransfers;
 
-        MultiOperationPanel.Visibility = hasOperations || hasTransfers
+        MultiOperationPanel.Visibility = hasAny
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        OperationsHeader.Visibility = hasOperations ? Visibility.Visible : Visibility.Collapsed;
-        OperationsList.Visibility = hasOperations ? Visibility.Visible : Visibility.Collapsed;
-        TransferSection.Visibility = hasTransfers ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasAny)
+        {
+            // 패널이 완전히 비면 접힘 상태를 초기화해 다음 작업은 펼친 상태로 보여준다.
+            _isPanelMinimized = false;
+        }
+
+        if (hasAny && _isPanelMinimized)
+        {
+            CollapsedPanelButton.Visibility = Visibility.Visible;
+            OperationsHeader.Visibility = Visibility.Collapsed;
+            OperationsList.Visibility = Visibility.Collapsed;
+            TransferSection.Visibility = Visibility.Collapsed;
+            MultiOperationPanel.Width = double.NaN;
+            UpdateCollapsedSummary(hasOperations, hasTransfers);
+        }
+        else
+        {
+            CollapsedPanelButton.Visibility = Visibility.Collapsed;
+            MultiOperationPanel.Width = 340;
+            OperationsHeader.Visibility = hasOperations ? Visibility.Visible : Visibility.Collapsed;
+            OperationsList.Visibility = hasOperations ? Visibility.Visible : Visibility.Collapsed;
+            TransferSection.Visibility = hasTransfers ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         UpdateTransferButtonsState();
+    }
+
+    private void UpdateCollapsedSummary(bool hasOperations, bool hasTransfers)
+    {
+        var parts = new List<string>();
+        if (hasTransfers && _transferQueue != null)
+        {
+            string label = _loc?.Get("Transfers") ?? "Transfers";
+            parts.Add($"{label} {_transferQueue.Jobs.Count}");
+        }
+        if (hasOperations && _boundManager != null)
+        {
+            string label = _loc?.Get("FileOperations") ?? "File Operations";
+            parts.Add($"{label} {_boundManager.ActiveOperations.Count}");
+        }
+
+        CollapsedPanelText.Text = string.Join(" · ", parts);
+    }
+
+    private void OnMinimizePanelClick(object sender, RoutedEventArgs e)
+    {
+        _isPanelMinimized = true;
+        UpdatePanelVisibility();
+    }
+
+    private void OnExpandPanelClick(object sender, RoutedEventArgs e)
+    {
+        _isPanelMinimized = false;
+        UpdatePanelVisibility();
     }
 
     private void UpdateTransferButtonsState()
@@ -297,6 +348,12 @@ public sealed partial class FileOperationProgressControl : UserControl
         TransfersHeaderText.Text = _loc.Get("Transfers");
         TransfersRetryFailedButton.Content = _loc.Get("Transfer_RetryFailed");
         TransfersClearButton.Content = _loc.Get("Transfer_ClearCompleted");
+
+        string minimizeLabel = _loc.Get("Transfer_MinimizePanel");
+        string expandLabel = _loc.Get("Transfer_ExpandPanel");
+        ToolTipService.SetToolTip(OperationsMinimizeButton, minimizeLabel);
+        ToolTipService.SetToolTip(TransfersMinimizeButton, minimizeLabel);
+        ToolTipService.SetToolTip(CollapsedPanelButton, expandLabel);
 
         // 언어 변경 시 각 작업의 상태/툴팁 바인딩도 새 언어로 다시 평가되게 한다.
         if (_transferQueue != null)

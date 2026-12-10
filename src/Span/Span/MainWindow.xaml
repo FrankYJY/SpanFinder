@@ -749,14 +749,40 @@
                             <FontIcon Glyph="&#xE737;" FontSize="14"/>
                         </Button>
                     </StackPanel>
-                    <Button x:Name="SettingsButton" AutomationProperties.AutomationId="Button_Settings" Style="{StaticResource UnifiedButtonStyle}"
-                            ToolTipService.ToolTip="설정" Click="OnSettingsClick"
-                            Padding="6,4" MinWidth="0" MinHeight="0"
-                            HorizontalAlignment="Right">
-                        <FontIcon Glyph="&#xE713;" FontSize="14"/>
+                    <StackPanel Orientation="Horizontal" Spacing="0"
+                                HorizontalAlignment="Right">
+                        <Button x:Name="SettingsButton" AutomationProperties.AutomationId="Button_Settings" Style="{StaticResource UnifiedButtonStyle}"
+                                ToolTipService.ToolTip="설정" Click="OnSettingsClick"
+                                Padding="6,4" MinWidth="0" MinHeight="0">
+                            <FontIcon Glyph="&#xE713;" FontSize="14"/>
+                        </Button>
+                        <Button x:Name="SidebarCollapseButton" AutomationProperties.AutomationId="Button_SidebarCollapse"
+                                Style="{StaticResource UnifiedButtonStyle}"
+                                ToolTipService.ToolTip="Collapse sidebar"
+                                Click="OnSidebarCollapseClick"
+                                Padding="6,4" MinWidth="0" MinHeight="0">
+                            <FontIcon Glyph="&#xE76B;" FontSize="14"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Collapsed sidebar rail: 36px with an expand button -->
+            <Border x:Name="SidebarCollapsedRail" Grid.Column="0" Visibility="Collapsed"
+                    Background="{ThemeResource SpanBgLayer1Brush}"
+                    BorderBrush="{ThemeResource SpanBorderSubtleBrush}" BorderThickness="0,0,1,0">
+                <StackPanel Padding="0,8">
+                    <Button x:Name="SidebarExpandButton" AutomationProperties.AutomationId="Button_SidebarExpand"
+                            Width="34" Height="34" Padding="0"
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="Expand sidebar"
+                            helpers:CursorHelper.IsHandCursor="True"
+                            Click="OnSidebarExpandClick">
+                        <FontIcon Glyph="&#xE76C;" FontSize="12"/>
                     </Button>
-                </Grid>
-                </Grid>
+                </StackPanel>
             </Border>
 
             <!-- Sidebar Resize Splitter: 6px drag area, visually 1px right border -->

@@ -830,6 +830,7 @@ namespace Span
             _loc.Language = _settings.Language;
             LocalizeViewModeTooltips();
             _loc.LanguageChanged += LocalizeViewModeTooltips;
+            _loc.LanguageChanged += UpdateSidebarTooltips;
             // v1.4.15: 드라이브 표시명("로컬 디스크" 등)이 LoadDrivesAsync 시점 언어로 캐시되어
             // 언어 전환 후 이전 언어로 남는 버그 — 언어 변경 시 재생성.
             _loc.LanguageChanged += () => ViewModel?.RefreshDrives();
@@ -1172,31 +1173,90 @@ namespace Span
 
         #region Sidebar Resize
 
+        private const double SidebarCollapsedWidth = 36;
         private double _sidebarSplitterStartWidth;
+        private bool _isSidebarCollapsed;
 
         private void RestoreSidebarWidth()
         {
+            double width = _settings.SidebarWidth;
+
+            // 이전 버전은 ApplicationData에만 폭을 저장했다. 있으면 한 번 마이그레이션한다.
             try
             {
                 var appSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
-                if (appSettings.Values.TryGetValue("CustomSidebarWidth", out var saved) && saved is double w)
+                if (appSettings.Values.TryGetValue("CustomSidebarWidth", out var saved) && saved is double legacyWidth)
                 {
-                    w = Math.Clamp(w, 150, 400);
-                    SidebarCol.Width = new GridLength(w);
-                    _savedSidebarWidth = w;
+                    width = legacyWidth;
+                    _settings.SidebarWidth = (int)Math.Round(legacyWidth);
+                    // 마이그레이션 완료 — 이후 실행에서 오래된 값이 새 설정을 덮어쓰지 않게 제거한다.
+                    appSettings.Values.Remove("CustomSidebarWidth");
                 }
             }
             catch { }
+
+            _savedSidebarWidth = Math.Clamp(width, 150, 400);
+            _isSidebarCollapsed = _settings.SidebarCollapsed;
+            ApplySidebarLayout();
+            UpdateSidebarTooltips();
         }
 
         private void SaveSidebarWidth(double width)
         {
-            try
+            _settings.SidebarWidth = (int)Math.Round(width);
+        }
+
+        /// <summary>
+        /// 접힘 상태 또는 펼침 상태를 사이드바 열에 적용한다.
+        /// Settings/ActionLog 같은 특수 모드에서는 SetViewModeVisibility가 열을 소유하므로 아무것도 하지 않는다.
+        /// </summary>
+        private void ApplySidebarLayout()
+        {
+            if (_sidebarHiddenForSpecialMode) return;
+
+            if (_isSidebarCollapsed)
             {
-                var appSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
-                appSettings.Values["CustomSidebarWidth"] = width;
+                SidebarBorder.Visibility = Visibility.Collapsed;
+                SidebarSplitter.Visibility = Visibility.Collapsed;
+                SidebarCollapsedRail.Visibility = Visibility.Visible;
+                SidebarCol.MinWidth = 0;
+                SidebarCol.Width = new GridLength(SidebarCollapsedWidth);
             }
-            catch { }
+            else
+            {
+                SidebarBorder.Visibility = Visibility.Visible;
+                SidebarSplitter.Visibility = Visibility.Visible;
+                SidebarCollapsedRail.Visibility = Visibility.Collapsed;
+                SidebarCol.MinWidth = 150;
+                SidebarCol.Width = new GridLength(_savedSidebarWidth);
+            }
+        }
+
+        private void UpdateSidebarTooltips()
+        {
+            if (_loc == null) return;
+            ToolTipService.SetToolTip(SidebarCollapseButton, _loc.Get("Sidebar_Collapse"));
+            ToolTipService.SetToolTip(SidebarExpandButton, _loc.Get("Sidebar_Expand"));
+        }
+
+        private void OnSidebarCollapseClick(object sender, RoutedEventArgs e)
+            => SetSidebarCollapsed(true);
+
+        private void OnSidebarExpandClick(object sender, RoutedEventArgs e)
+            => SetSidebarCollapsed(false);
+
+        private void SetSidebarCollapsed(bool collapsed)
+        {
+            if (_isSidebarCollapsed == collapsed) return;
+
+            // 접기 직전 폭을 기억해 펼 때 그대로 복원한다.
+            if (collapsed && !_sidebarHiddenForSpecialMode)
+                _savedSidebarWidth = Math.Clamp(SidebarCol.Width.Value, 150, 400);
+
+            _isSidebarCollapsed = collapsed;
+            _settings.SidebarCollapsed = collapsed;
+            ApplySidebarLayout();
+            UpdateSidebarTooltips();
         }
 
         private void OnSidebarSplitterPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -2972,10 +3032,13 @@ namespace Span
             {
                 if (!_sidebarHiddenForSpecialMode)
                 {
-                    _savedSidebarWidth = SidebarCol.Width.Value;
+                    // 접힌 상태의 36px 폭을 저장하면 복원 시 잘못된 폭이 되므로 펼침 폭만 기억한다.
+                    if (!_isSidebarCollapsed)
+                        _savedSidebarWidth = SidebarCol.Width.Value;
                     _sidebarHiddenForSpecialMode = true;
                 }
                 SidebarBorder.Visibility = Visibility.Collapsed;
+                SidebarCollapsedRail.Visibility = Visibility.Collapsed;
                 SidebarSplitter.Visibility = Visibility.Collapsed;
                 SidebarCol.MinWidth = 0;
                 SidebarCol.Width = new GridLength(0);
@@ -2990,11 +3053,8 @@ namespace Span
             {
                 if (_sidebarHiddenForSpecialMode)
                 {
-                    SidebarBorder.Visibility = Visibility.Visible;
-                    SidebarSplitter.Visibility = Visibility.Visible;
-                    SidebarCol.Width = new GridLength(_savedSidebarWidth);
-                    SidebarCol.MinWidth = 150;
                     _sidebarHiddenForSpecialMode = false;
+                    ApplySidebarLayout();
 
                     // Sidebar 스케일은 FontScaleService + XAML {Binding} 으로 자동 반영 — 재적용 불필요.
                 }
