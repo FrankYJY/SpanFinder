@@ -1,13 +1,14 @@
 # SPAN Finder Remote Workflow — Handoff
 
-Snapshot date: **2026-11-28**
+Snapshot date: **2026-11-28** (remote workflow); latest changes **2026-12-10**
 Repo: `D:\y00862722\SpanFinder`
 Branch: `main`
 Fork: `https://github.com/FrankYJY/SpanFinder.git`
 
 ## Read this first
 
-This snapshot is **committed and pushed to the fork's `origin/main` (commit `79cc75a`)**. On the
+The base remote-workflow snapshot was committed and pushed to the fork's
+`origin/main` (base commit `79cc75a`; latest fix `239604b`). On the
 target machine use GitHub as the source of truth:
 
 ```powershell
@@ -36,6 +37,25 @@ Adapt absolute paths when importing them on the target machine.
 
 Do not run `git clean -fd` or `git checkout -- .` before confirming the
 untracked remote-workflow files are present.
+
+## Latest changes (2026-12-10, commit `239604b`)
+
+- **Remote panes no longer disappear after a transfer completion refresh.**
+  `RefreshCurrentFolderAsync` used `Directory.Exists` for every Miller column;
+  remote `sftp://` / `ftp://` paths always failed that check, so the completion
+  callback removed all remote columns. This was most visible when clearing the
+  transfer records. Remote paths are now treated as existing and `ReloadAsync`
+  reports real failures inside the column instead of collapsing the pane.
+- **The file-operation / transfer panel can be minimized.** Both section
+  headers have a minimize button; the collapsed bar shows the number of
+  transfers and operations and expands on click. The panel returns to the
+  expanded state after it becomes empty.
+- **The sidebar can be collapsed** to a 36px rail with an expand button via the
+  chevron next to Settings. Collapsed state and width persist through
+  `SettingsService` (`SidebarCollapsed`, `SidebarWidth`), migrating the old
+  `CustomSidebarWidth` ApplicationData value once.
+- Verified on this machine: app build 0 errors; 971 tests passed, 12 skipped;
+  unpackaged smoke test confirmed sidebar collapse/expand and persistence.
 
 ## What is implemented
 
