@@ -68,6 +68,7 @@ public sealed partial class ConnectionMigrationDialog : ContentDialog
             ? (_loc.Get("SaveAs") ?? "Save as...")
             : (_loc.Get("Browse") ?? "Browse...");
         BrowseFolderButton.Content = _loc.Get("SelectFolder") ?? "Folder...";
+        ScanButton.Content = _loc.Get("Migration_Scan") ?? "Scan this PC";
         PreviewButton.Content = _loc.Get("Preview") ?? "Preview";
         PassphraseLabel.Text = _loc.Get("Migration_Passphrase") ?? "Passphrase";
         ConflictLabel.Text = _loc.Get("Migration_ConflictPolicy") ?? "On conflict";
@@ -84,6 +85,7 @@ public sealed partial class ConnectionMigrationDialog : ContentDialog
         ExportOptions.Visibility = exportMode ? Visibility.Visible : Visibility.Collapsed;
         BrowseFolderButton.Visibility = exportMode ? Visibility.Collapsed : Visibility.Visible;
         PreviewButton.Visibility = exportMode ? Visibility.Collapsed : Visibility.Visible;
+        ScanButton.Visibility = exportMode ? Visibility.Collapsed : Visibility.Visible;
 
         PopulateFormats();
         PopulateConflictPolicies();
@@ -289,6 +291,150 @@ public sealed partial class ConnectionMigrationDialog : ContentDialog
 
     private void OnPreviewClick(object sender, RoutedEventArgs e)
         => _ = LoadPreviewAsync();
+
+    private sealed record DetectedSource(string DisplayName, string Path, string FormatId);
+
+    private void OnScanClick(object sender, RoutedEventArgs e)
+    {
+        var sources = DetectInstalledSources();
+        if (sources.Count == 0)
+        {
+            StatusText.Text = _loc.Get("Migration_NoInstalledClients")
+                ?? "No installed client configurations were found.";
+            return;
+        }
+
+        var flyout = new MenuFlyout();
+        foreach (var source in sources)
+        {
+            var item = new MenuFlyoutItem
+            {
+                Text = source.DisplayName,
+                Tag = source
+            };
+            item.Click += async (s, args) =>
+            {
+                if (s is MenuFlyoutItem { Tag: DetectedSource detected })
+                {
+                    PathBox.Text = detected.Path;
+                    SelectFormat(detected.FormatId);
+                    await LoadPreviewAsync();
+                }
+            };
+            flyout.Items.Add(item);
+        }
+
+        flyout.ShowAt(ScanButton);
+        StatusText.Text = string.Format(
+            _loc.Get("Migration_DetectedSources") ?? "{0} installed source(s) found.",
+            sources.Count);
+    }
+
+    private void SelectFormat(string formatId)
+    {
+        if (FormatCombo.ItemsSource is not IEnumerable<FormatChoice> choices) return;
+        var choice = choices.FirstOrDefault(c => c.Id == formatId);
+        if (choice != null)
+            FormatCombo.SelectedItem = choice;
+    }
+
+    private static List<DetectedSource> DetectInstalledSources()
+    {
+        var result = new List<DetectedSource>();
+
+        try
+        {
+            var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+            // Xftp session folders (newest version first).
+            var netSarang = Path.Combine(documents, "NetSarang Computer");
+            if (Directory.Exists(netSarang))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(netSarang)
+                             .OrderByDescending(d => d))
+                {
+                    var sessions = Path.Combine(dir, "Xftp", "Sessions");
+                    if (Directory.Exists(sessions) &&
+                        Directory.EnumerateFiles(sessions, "*.xfp", SearchOption.AllDirectories).Any())
+                    {
+                        result.Add(new DetectedSource("Xftp (Sessions folder)", sessions, "xftp"));
+                        break;
+                    }
+                }
+            }
+
+            var oldXftp = Path.Combine(appData, "NetSarang", "Xftp", "Sessions");
+            if (Directory.Exists(oldXftp) &&
+                Directory.EnumerateFiles(oldXftp, "*.xfp", SearchOption.AllDirectories).Any())
+            {
+                result.Add(new DetectedSource("Xftp (legacy Sessions folder)", oldXftp, "xftp"));
+            }
+
+            AddIfExists(result, "MobaXterm",
+                Path.Combine(appData, "MobaXterm", "MobaXterm.ini"), "mobaxterm");
+            AddIfExists(result, "MobaXterm",
+                Path.Combine(documents, "MobaXterm", "MobaXterm.ini"), "mobaxterm");
+
+            AddIfExists(result, "FileZilla sites",
+                Path.Combine(appData, "FileZilla", "sitemanager.xml"), "filezilla");
+
+            AddIfExists(result, "WinSCP",
+                Path.Combine(appData, "WinSCP.ini"), "winscp");
+            AddIfExists(result, "WinSCP",
+                Path.Combine(localAppData, "WinSCP.ini"), "winscp");
+
+            var putty = ExportPuTTYSessions();
+            if (putty != null)
+                result.Add(new DetectedSource("PuTTY (registry export)", putty, "putty"));
+
+            AddIfExists(result, "mRemoteNG",
+                Path.Combine(appData, "mRemoteNG", "confCons.xml"), "mremoteng");
+            AddIfExists(result, "OpenSSH config",
+                Path.Combine(user, ".ssh", "config"), "openssh");
+        }
+        catch (Exception ex)
+        {
+            Helpers.DebugLogger.Log($"[Migration] Detection failed: {ex.Message}");
+        }
+
+        return result;
+    }
+
+    private static void AddIfExists(
+        List<DetectedSource> result,
+        string displayName,
+        string path,
+        string formatId)
+    {
+        if (File.Exists(path))
+            result.Add(new DetectedSource(displayName, path, formatId));
+    }
+
+    private static string? ExportPuTTYSessions()
+    {
+        try
+        {
+            const string key = @"HKCU\Software\SimonTatham\PuTTY\Sessions";
+            var path = Path.Combine(Path.GetTempPath(), "span-putty-sessions.reg");
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "reg.exe",
+                Arguments = $"export \"{key}\" \"{path}\" /y",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var process = System.Diagnostics.Process.Start(psi);
+            process?.WaitForExit(3000);
+            return process?.ExitCode == 0 && File.Exists(path) ? path : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private async Task<bool> LoadPreviewAsync()
     {

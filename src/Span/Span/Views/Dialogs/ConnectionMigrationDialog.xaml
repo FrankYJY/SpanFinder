@@ -24,12 +24,14 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <ComboBox x:Name="FormatCombo" HorizontalAlignment="Stretch"
                       SelectionChanged="OnFormatChanged"/>
             <TextBox x:Name="PathBox" Grid.Column="1" IsReadOnly="True"/>
             <Button x:Name="BrowseFileButton" Grid.Column="2" Click="OnBrowseFileClick" Padding="10,4"/>
             <Button x:Name="BrowseFolderButton" Grid.Column="3" Click="OnBrowseFolderClick" Padding="10,4"/>
+            <Button x:Name="ScanButton" Grid.Column="4" Click="OnScanClick" Padding="10,4"/>
         </Grid>
 
         <Grid Grid.Row="1" ColumnSpacing="8">

@@ -21,6 +21,7 @@ public sealed class SpanPackageAdapter : IConnectionFormatAdapter
         public int ConnectionCount { get; set; }
         public int BookmarkCount { get; set; }
         public string? AppVersion { get; set; }
+        public string? SourceUserProfile { get; set; }
     }
 
     private sealed class Payload
@@ -109,12 +110,31 @@ public sealed class SpanPackageAdapter : IConnectionFormatAdapter
             FormatName = DisplayName
         };
 
+        var sourceProfile = manifest.SourceUserProfile;
+        var currentProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool remapped = false;
+
         foreach (var item in payload.Connections)
         {
             if (item.Connection == null) continue;
             item.Connection.Id = string.IsNullOrWhiteSpace(item.Connection.Id)
                 ? Guid.NewGuid().ToString("N")
                 : item.Connection.Id;
+
+            if (!string.IsNullOrEmpty(sourceProfile) &&
+                !string.Equals(sourceProfile, currentProfile, StringComparison.OrdinalIgnoreCase))
+            {
+                item.Connection.DefaultLocalPath = RemapPath(
+                    item.Connection.DefaultLocalPath, sourceProfile, currentProfile, ref remapped);
+                item.Connection.SshKeyPath = RemapPath(
+                    item.Connection.SshKeyPath, sourceProfile, currentProfile, ref remapped);
+
+                foreach (var bookmark in item.Bookmarks ?? new List<LocationBookmark>())
+                {
+                    bookmark.LocalPath = RemapPath(
+                        bookmark.LocalPath, sourceProfile, currentProfile, ref remapped);
+                }
+            }
 
             var transfer = new TransferConnection
             {
@@ -126,6 +146,9 @@ public sealed class SpanPackageAdapter : IConnectionFormatAdapter
             };
             preview.Connections.Add(transfer);
         }
+
+        if (remapped)
+            preview.Warnings.Add("Local paths under the source user profile were remapped to this PC.");
 
         if (manifest.Encrypted)
             preview.Warnings.Add("Encrypted package: passwords are protected by your passphrase.");
@@ -170,7 +193,8 @@ public sealed class SpanPackageAdapter : IConnectionFormatAdapter
             ExportedAt = DateTime.UtcNow,
             Encrypted = encrypt,
             ConnectionCount = payload.Connections.Count,
-            BookmarkCount = payload.Connections.Sum(c => c.Bookmarks.Count)
+            BookmarkCount = payload.Connections.Sum(c => c.Bookmarks.Count),
+            SourceUserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
         };
 
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
@@ -215,11 +239,32 @@ public sealed class SpanPackageAdapter : IConnectionFormatAdapter
         return new List<ConnectionGroup>();
     }
 
-    private static string ReadEntryText(ZipArchiveEntry entry)
+    private static string? ReadEntryText(ZipArchiveEntry entry)
     {
         using var stream = entry.Open();
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
+    }
+
+    private static string? RemapPath(
+        string? path,
+        string sourceProfile,
+        string currentProfile,
+        ref bool remapped)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+
+        var normalized = path.Replace('/', '\\');
+        var sourceRoot = sourceProfile.TrimEnd('\\');
+        if (!normalized.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase))
+            return path;
+
+        var rest = normalized[sourceRoot.Length..];
+        if (rest.Length > 0 && rest[0] != '\\')
+            return path;
+
+        remapped = true;
+        return currentProfile.TrimEnd('\\') + rest;
     }
 
     private static ConnectionInfo Clone(ConnectionInfo source)

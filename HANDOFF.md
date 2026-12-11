@@ -99,6 +99,10 @@ untracked remote-workflow files are present.
   reported as warnings, not silently dropped. The import dialog offers a
   "apply password to all" batch field. Native packages can carry encrypted
   passwords; they are re-encrypted with DPAPI on import.
+- The import dialog can **scan this PC** for installed Xftp, MobaXterm,
+  FileZilla, WinSCP, PuTTY (registry export), mRemoteNG and OpenSSH sources.
+  Native packages record the source user profile and remap local paths under
+  it to the current machine on import.
 
 ### UI
 - Settings → **Connections & Migration**: import, export, and bookmark-manager
