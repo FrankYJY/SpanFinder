@@ -227,6 +227,7 @@
             ("Bookmark_Global", "Global", "전역", "グローバル", "全局", "全域", "Global", "Global", "Global", "Global"),
             ("Bookmark_DefaultName", "Bookmark", "북마크", "ブックマーク", "书签", "書籤", "Lesezeichen", "Marcador", "Signet", "Favorito"),
             ("Bookmark_Connection", "Connection", "연결", "接続", "连接", "連線", "Verbindung", "Conexión", "Connexion", "Conexão"),
+            ("GroupPath", "Group", "그룹", "グループ", "分组", "群組", "Gruppe", "Grupo", "Groupe", "Grupo"),
             ("Bookmark_LocalPath", "Local path", "로컬 경로", "ローカルパス", "本地路径", "本機路徑", "Lokaler Pfad", "Ruta local", "Chemin local", "Caminho local"),
             ("Bookmark_RemotePath", "Remote path", "원격 경로", "リモートパス", "远程路径", "遠端路徑", "Remote-Pfad", "Ruta remota", "Chemin distant", "Caminho remoto"),
             ("Bookmark_SyncBrowsing", "Synchronized browsing", "동기화 탐색", "同期ブラウズ", "同步浏览", "同步瀏覽", "Synchrones Durchsuchen", "Navegación sincronizada", "Navigation synchronisée", "Navegação sincronizada"),

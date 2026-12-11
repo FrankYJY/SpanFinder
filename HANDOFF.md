@@ -131,7 +131,8 @@ untracked remote-workflow files are present.
 - Xftp/MobaXterm export templates are round-trip-tested against our own parsers,
   not against the real applications. Check with a disposable profile.
 - SecureCRT and mRemoteNG export are not supported (import only).
-- Connection groups are created by import/export and displayed, but there is no
+- Connection groups are created by import/export, and the connection dialog now
+  accepts a group path (`Production/Web`) for new/edit connections. There is no
   standalone group-management UI yet.
 
 ## What is implemented

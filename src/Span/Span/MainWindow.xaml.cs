@@ -3589,6 +3589,7 @@ namespace Span
             PasswordBox? passwordInput = null;
             TextBox? pathInput = null;
             TextBox? displayNameInput = null;
+            TextBox? groupInput = null;
             CheckBox? saveCheckBox = null;
             ComboBox? ftpsModeCombo = null;
             Grid? ftpsModeRow = null;
@@ -3845,6 +3846,14 @@ namespace Span
                 };
                 dialogPanel.Children.Add(MakeRow("DisplayNameOptional", displayNameInput));
 
+                // 연결 그룹(폴더) — 선택 사항. "Production/Web"처럼 경로로 입력한다.
+                groupInput = new TextBox
+                {
+                    Text = isEdit ? GetGroupPathForConnection(existing!) ?? "" : "",
+                    PlaceholderText = "Production/Web"
+                };
+                dialogPanel.Children.Add(MakeRow("GroupPath", groupInput));
+
                 // 연결 저장 체크박스 (새 연결 모드에서만)
                 if (!isEdit)
                 {
@@ -3955,6 +3964,7 @@ namespace Span
                                 SshKeyPath = isSshKeyAuth ? sshKeyPathInput?.Text.Trim() : null,
                                 RemotePath = string.IsNullOrWhiteSpace(pathInput!.Text) ? "/" : pathInput.Text.Trim(),
                                 LastConnected = DateTime.Now,
+                                GroupId = ResolveGroupId(groupInput?.Text),
                                 FtpsMode = ftpsModeCombo?.SelectedIndex == 1
                                     ? Models.FtpsEncryptionMode.Implicit
                                     : Models.FtpsEncryptionMode.Explicit
@@ -4034,7 +4044,13 @@ namespace Span
                     Port = existing.Port,
                     Username = existing.Username,
                     RemotePath = existing.RemotePath,
-                    LastConnected = existing.LastConnected
+                    LastConnected = existing.LastConnected,
+                    GroupId = existing.GroupId,
+                    Tags = existing.Tags,
+                    Notes = existing.Notes,
+                    DefaultLocalPath = existing.DefaultLocalPath,
+                    DefaultRemotePath = existing.DefaultRemotePath,
+                    SortOrder = existing.SortOrder
                 };
                 return (result, updated, null, false, null);
             }
@@ -4059,6 +4075,12 @@ namespace Span
                 SshKeyPath = editIsSshKey ? sshKeyPathInput?.Text.Trim() : null,
                 RemotePath = string.IsNullOrWhiteSpace(pathInput!.Text) ? "/" : pathInput.Text.Trim(),
                 LastConnected = existing.LastConnected,
+                GroupId = ResolveGroupId(groupInput?.Text),
+                Tags = existing.Tags,
+                Notes = existing.Notes,
+                DefaultLocalPath = existing.DefaultLocalPath,
+                DefaultRemotePath = existing.DefaultRemotePath,
+                SortOrder = existing.SortOrder,
                 FtpsMode = ftpsModeCombo?.SelectedIndex == 1
                     ? Models.FtpsEncryptionMode.Implicit
                     : Models.FtpsEncryptionMode.Explicit,

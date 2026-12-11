@@ -135,6 +135,57 @@ public sealed partial class MainWindow
         return new BookmarkContext(null, null, null);
     }
 
+    private string? GetGroupPathForConnection(ConnectionInfo conn)
+    {
+        var groups = BookmarkConnections.Groups;
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var current = groups.FirstOrDefault(g => g.Id == conn.GroupId);
+
+        while (current != null && seen.Add(current.Id))
+        {
+            names.Insert(0, current.Name);
+            current = string.IsNullOrEmpty(current.ParentId)
+                ? null
+                : groups.FirstOrDefault(g => g.Id == current.ParentId);
+        }
+
+        return names.Count == 0 ? null : string.Join("/", names);
+    }
+
+    private string? ResolveGroupId(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+
+        var connections = BookmarkConnections;
+        string? parentId = null;
+        foreach (var segment in path.Split(
+                     new[] { '/', '\\' },
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var currentParent = parentId;
+            var group = connections.Groups.FirstOrDefault(g =>
+                string.Equals(g.ParentId, currentParent, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+            if (group == null)
+            {
+                group = new ConnectionGroup
+                {
+                    Name = segment,
+                    ParentId = parentId,
+                    Order = connections.Groups.Count(g => g.ParentId == parentId)
+                };
+                connections.Groups.Add(group);
+            }
+
+            parentId = group.Id;
+        }
+
+        _ = connections.SaveConnectionsAsync();
+        return parentId;
+    }
+
     private ConnectionInfo? FindSavedConnectionForRemotePath(string remotePath)
     {
         try
