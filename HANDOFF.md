@@ -8,7 +8,7 @@ Fork: `https://github.com/FrankYJY/SpanFinder.git`
 ## Read this first
 
 The base remote-workflow snapshot was committed and pushed to the fork's
-`origin/main` (base commit `79cc75a`; latest fix `239604b`). On the
+`origin/main` (base commit `79cc75a`; latest feature commit `74640b3`). On the
 target machine use GitHub as the source of truth:
 
 ```powershell
