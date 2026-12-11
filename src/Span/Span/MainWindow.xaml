@@ -827,21 +827,30 @@
                 </Grid>
             </Border>
 
-            <!-- Collapsed sidebar rail: 36px with an expand button -->
+            <!-- Collapsed sidebar rail: 36px with an expand button aligned to the sidebar footer -->
             <Border x:Name="SidebarCollapsedRail" Grid.Column="0" Visibility="Collapsed"
                     Background="{ThemeResource SpanBgLayer1Brush}"
                     BorderBrush="{ThemeResource SpanBorderSubtleBrush}" BorderThickness="0,0,1,0">
-                <StackPanel Padding="0,8">
-                    <Button x:Name="SidebarExpandButton" AutomationProperties.AutomationId="Button_SidebarExpand"
-                            Width="34" Height="34" Padding="0"
-                            HorizontalAlignment="Center"
-                            Style="{StaticResource SubtleButtonStyle}"
-                            ToolTipService.ToolTip="Expand sidebar"
-                            helpers:CursorHelper.IsHandCursor="True"
-                            Click="OnSidebarExpandClick">
-                        <FontIcon Glyph="&#xE76C;" FontSize="12"/>
-                    </Button>
-                </StackPanel>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="1"
+                          BorderBrush="{ThemeResource SpanBorderSubtleBrush}"
+                          BorderThickness="0,1,0,0"
+                          Padding="0,4">
+                        <Button x:Name="SidebarExpandButton" AutomationProperties.AutomationId="Button_SidebarExpand"
+                                Width="30" Height="30" Padding="0"
+                                HorizontalAlignment="Center"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                ToolTipService.ToolTip="Expand sidebar"
+                                helpers:CursorHelper.IsHandCursor="True"
+                                Click="OnSidebarExpandClick">
+                            <FontIcon Glyph="&#xE76C;" FontSize="12"/>
+                        </Button>
+                    </Grid>
+                </Grid>
             </Border>
 
             <!-- Sidebar Resize Splitter: 6px drag area, visually 1px right border -->

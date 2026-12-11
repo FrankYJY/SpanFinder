@@ -85,6 +85,9 @@ public static class SmartTextReader
     }
 
     public static string DecodeBytes(byte[] bytes)
+        => DecodeBytes(bytes, GetSystemAnsiCodePage());
+
+    internal static string DecodeBytes(byte[] bytes, int systemCodePage)
     {
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
             return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
@@ -93,23 +96,68 @@ public static class SmartTextReader
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
             return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
 
+        // Strict UTF-8 first: modern Xftp/MobaXterm/FileZilla exports use it.
         try
         {
-            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+            return new UTF8Encoding(
+                    encoderShouldEmitUTF8Identifier: false,
+                    throwOnInvalidBytes: true)
                 .GetString(bytes);
         }
-        catch
+        catch { }
+
+        // Legacy exports are often ANSI/GBK. Do not rely on the OS ANSI codepage:
+        // an English Windows install would decode Chinese GBK bytes as CP1252 and
+        // turn every name into '?'. Score the candidates and prefer real CJK text.
+        var codePages = new List<int> { systemCodePage, 54936, 936, 950, 932, 949, 1252 };
+        string? bestText = null;
+        int bestScore = int.MinValue;
+
+        foreach (var codePage in codePages.Distinct())
         {
+            if (codePage <= 0) continue;
             try
             {
-                int ansi = CultureInfo.CurrentCulture.TextInfo.ANSICodePage;
-                return Encoding.GetEncoding(ansi).GetString(bytes);
+                var encoding = Encoding.GetEncoding(
+                    codePage,
+                    EncoderFallback.ReplacementFallback,
+                    DecoderFallback.ExceptionFallback);
+                var text = encoding.GetString(bytes);
+                int score = ScoreDecodedText(text);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestText = text;
+                }
             }
             catch
             {
-                try { return Encoding.GetEncoding(1252).GetString(bytes); }
-                catch { return Encoding.Latin1.GetString(bytes); }
+                // Invalid byte sequence for this codepage; try the next one.
             }
         }
+
+        return bestText ?? Encoding.Latin1.GetString(bytes);
+    }
+
+    private static int GetSystemAnsiCodePage()
+    {
+        try { return CultureInfo.CurrentCulture.TextInfo.ANSICodePage; }
+        catch { return 1252; }
+    }
+
+    private static int ScoreDecodedText(string text)
+    {
+        int score = 0;
+        foreach (char c in text)
+        {
+            if (c >= '一' && c <= '鿿') score += 4;       // CJK Unified
+            else if (c >= '㐀' && c <= '䶿') score += 3;  // CJK Extension A
+            else if (c >= '぀' && c <= 'ヿ') score += 3;  // Kana
+            else if (c >= '가' && c <= '힯') score += 3;  // Hangul
+            else if (c == '�') score -= 50;
+            else if (char.IsControl(c) && c != '\r' && c != '\n' && c != '\t') score -= 20;
+            else if (c == '?') score -= 2;
+        }
+        return score;
     }
 }

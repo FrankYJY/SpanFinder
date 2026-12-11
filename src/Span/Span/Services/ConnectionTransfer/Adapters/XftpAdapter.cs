@@ -64,7 +64,8 @@ public sealed class XftpAdapter : IConnectionFormatAdapter
                 stream.CopyTo(ms);
                 var text = SmartTextReader.DecodeBytes(ms.ToArray());
                 var group = Path.GetDirectoryName(entry.FullName)?.Replace('\\', '/');
-                AddParsed(preview, entry.Name, text, string.IsNullOrWhiteSpace(group) ? null : group);
+                group = group == null ? null : DecodeZipPath(group);
+                AddParsed(preview, DecodeZipEntryName(entry.Name), text, group);
             }
         }
 
@@ -241,6 +242,7 @@ public sealed class XftpAdapter : IConnectionFormatAdapter
         var sb = new StringBuilder();
         sb.AppendLine("[SessionInfo]");
         sb.AppendLine("Version=7.0");
+        sb.AppendLine($"Name={conn.DisplayName}");
         sb.AppendLine();
         sb.AppendLine("[Connection]");
         sb.AppendLine($"Host={conn.Host}");
@@ -306,4 +308,50 @@ public sealed class XftpAdapter : IConnectionFormatAdapter
             candidate = $"{baseName} ({i++})";
         return candidate;
     }
+
+    /// <summary>
+    /// Xftp's .xts is a ZIP. Some older builds store entry names as ANSI (GBK)
+    /// without the ZIP UTF-8 flag; .NET then decodes them as CP437. If the name
+    /// contains replacement/question marks, round-trip through CP437 → GB18030.
+    /// </summary>
+    private static string DecodeZipEntryName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return name;
+        if (!name.Contains('?') && !name.Contains('�') && !LooksLikeCp437Mojibake(name))
+            return name;
+
+        try
+        {
+            var raw = Encoding.GetEncoding(437).GetBytes(name);
+            var decoded = Encoding.GetEncoding(54936).GetString(raw);
+            if (!string.IsNullOrWhiteSpace(decoded) && decoded.Any(IsCjk))
+                return decoded;
+            return name;
+        }
+        catch
+        {
+            return name;
+        }
+    }
+
+    private static bool LooksLikeCp437Mojibake(string name)
+    {
+        if (name.All(c => c < 128)) return false;
+
+        int boxDrawing = 0;
+        int accented = 0;
+        foreach (char c in name)
+        {
+            if (c >= '─' && c <= '▟') boxDrawing++;
+            else if (c >= 'À' && c <= 'ÿ') accented++;
+        }
+
+        return boxDrawing > 0 || accented >= 2;
+    }
+
+    private static bool IsCjk(char c)
+        => (c >= '一' && c <= '鿿') || (c >= '㐀' && c <= '䶿');
+
+    private static string DecodeZipPath(string path)
+        => string.Join('/', path.Split('/').Select(DecodeZipEntryName));
 }

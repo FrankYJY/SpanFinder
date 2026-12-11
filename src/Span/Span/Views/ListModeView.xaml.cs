@@ -313,15 +313,11 @@ namespace Span.Views
                 }
                 _parentDotDotVm = newParentVm;
 
-                // Restore selection or select first item for keyboard nav
+                // Restore a real previous selection only. Do not auto-select the
+                // first item on load: that highlighted/opened the first folder
+                // every time the user navigated to a new folder.
                 if (savedSelection != null && savedSelection.Name != ".." && _listItems.Contains(savedSelection))
-                {
                     ListGridView.SelectedItem = savedSelection;
-                }
-                else if (_listItems.Count > 0)
-                {
-                    ListGridView.SelectedItem = _listItems[0];
-                }
             }
             finally
             {

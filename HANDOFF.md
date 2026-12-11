@@ -135,6 +135,27 @@ untracked remote-workflow files are present.
   accepts a group path (`Production/Web`) for new/edit connections. There is no
   standalone group-management UI yet.
 
+### Follow-up fixes (2026-12-11)
+- **Chinese Xftp names**: legacy `.xfp`/`.xts` files can be ANSI/GBK. The text
+  decoder now scores UTF-8/GB18030/GBK/Big5/etc. instead of blindly using the
+  OS ANSI codepage (an English Windows install previously produced `?` for
+  Chinese names). ZIP entry names recover CP437 → GB18030 when needed. Added
+  regression tests with GBK bytes decoded under a simulated CP1252 system.
+- **No auto-open of the first item**: `NavigateTo` no longer opens the first
+  child after loading, and `NavigateToPath` clears an initial auto-selection in
+  the final column. List view no longer selects the first row on load.
+- **Collapsed sidebar**: the expand button is now bottom-aligned with the
+  sidebar footer instead of floating at the top of the 36px rail.
+
+### Navigation model — open question
+The current Miller view is rooted at the folder when opened from the sidebar
+(`NavigateTo` creates one column), but address-bar/breadcrumb navigation builds
+the ancestor chain from the drive root (`NavigateToPath`). A proposed next step
+is an explicit per-pane **RootPath**: right-click a folder → "set as root",
+breadcrumb root chip, back/forward preserving root, and "reset to connection
+default". This is not implemented yet; see the design discussion in the
+conversation.
+
 ## What is implemented
 
 ### Remote open / Direct Edit

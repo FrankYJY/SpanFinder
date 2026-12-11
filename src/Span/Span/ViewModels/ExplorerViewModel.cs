@@ -658,20 +658,21 @@ namespace Span.ViewModels
                 // EnsureChildrenLoadedAsync 완료 직후에는 아직 발생하지 않음.
                 // 짧은 지연으로 UI 선택 이벤트가 flush된 후 억제 해제.
                 await Task.Delay(400);
+
+                // 새 폴더를 열었을 때 ListView가 포커스를 받으며 첫 항목을
+                // 자동 선택하는 경우가 있다. 예전에는 이 선택을 이용해 2단계
+                // 컬럼까지 자동으로 열었지만, 사용자가 폴더를 열자마자 첫
+                // 파일/폴더가 선택·진입되는 원인이었다. 선택만 지우고
+                // 자동 네비게이션은 하지 않는다.
+                if (rootVm.SelectedChild != null)
+                {
+                    rootVm.SelectedItems.Clear();
+                    rootVm.SelectedChild = null;
+                }
             }
             finally
             {
                 Interlocked.Decrement(ref _autoNavSuppressCount);
-            }
-
-            // 억제 중에 정렬로 인해 SelectedChild가 설정된 경우,
-            // PropertyChanged가 무시되어 2단계 컬럼이 생성되지 않음.
-            // 억제 해제 후 수동으로 2단계 컬럼을 열어줌.
-            if (EnableAutoNavigation && Columns.Count == 1
-                && rootVm.SelectedChild is FolderViewModel selectedAfterLoad)
-            {
-                Helpers.DebugLogger.Log($"[NavigateTo] Post-load auto-nav: opening column 2 for '{selectedAfterLoad.Name}'");
-                await HandleFolderSelectionAsync(rootVm, selectedAfterLoad, 0, 1);
             }
 
             // 탐색 완료 후 첫 컬럼을 활성 표시 (테두리)
@@ -858,6 +859,17 @@ namespace Span.ViewModels
                         c.Path.Equals(nextPath, System.StringComparison.OrdinalIgnoreCase));
                     if (match != null)
                         columnVms[i].SelectedChild = match;
+                }
+
+                // The final column should show the target folder's contents without
+                // auto-selecting/opening its first item. ListView can select the first
+                // row while receiving focus during the initial layout pass.
+                await Task.Delay(250);
+                var lastColumn = columnVms[columnVms.Length - 1];
+                if (lastColumn.SelectedChild != null)
+                {
+                    lastColumn.SelectedItems.Clear();
+                    lastColumn.SelectedChild = null;
                 }
 
                 UpdatePathHighlights();

@@ -49,6 +49,36 @@ public class ConnectionTransferAdapterTests
     }
 
     [TestMethod]
+    public void SmartTextReader_DecodesGbkChinese_WhenSystemIsWestern()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var bytes = Encoding.GetEncoding(936).GetBytes("[SessionInfo]\nName=服务器\n");
+        var text = SmartTextReader.DecodeBytes(bytes, 1252);
+        StringAssert.Contains(text, "服务器");
+    }
+
+    [TestMethod]
+    public async Task Xftp_Import_GbkChineseName_IsPreserved()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var input = Path.Combine(_dir, "zh.xfp");
+        var content = """
+            [SessionInfo]
+            Name=模型转化编译
+            [Connection]
+            Host=example.com
+            Protocol=1
+            Port=22
+            UserName=alice
+            """;
+        File.WriteAllBytes(input, Encoding.GetEncoding(936).GetBytes(content));
+
+        var preview = await new XftpAdapter().ImportAsync(input, null);
+        Assert.AreEqual(1, preview.Connections.Count);
+        Assert.AreEqual("模型转化编译", preview.Connections[0].Connection.DisplayName);
+    }
+
+    [TestMethod]
     public async Task Xftp_RoundTrip_ParsesConnectionAndInitialFolder()
     {
         var input = Path.Combine(_dir, "web.xfp");
