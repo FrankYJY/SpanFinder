@@ -560,6 +560,7 @@ namespace Span
             }
 
             UpdateBookmarkButtonsState();
+            UpdateRootPathButtonState();
         }
 
         private void SyncRightAddressBar()
@@ -579,12 +580,14 @@ namespace Span
             _rightExplorerAddressBarHandler = (s, e) =>
             {
                 if (e.PropertyName == nameof(ExplorerViewModel.CurrentPath) ||
-                    e.PropertyName == nameof(ExplorerViewModel.PathSegments))
+                    e.PropertyName == nameof(ExplorerViewModel.PathSegments) ||
+                    e.PropertyName == nameof(ExplorerViewModel.RootPath))
                 {
                     DispatcherQueue.TryEnqueue(() =>
                     {
                         SyncRightAddressBar();
                         UpdateBookmarkButtonsState();
+                        UpdateRootPathButtonState();
                     });
                 }
             };
@@ -623,12 +626,9 @@ namespace Span
                 }
             }
 
-            var name = System.IO.Path.GetFileName(path);
-            if (string.IsNullOrEmpty(name))
-                name = path; // Drive root like "C:\"
-
-            _ = ViewModel.RightExplorer.NavigateTo(new FolderItem { Name = name, Path = path });
-            Helpers.DebugLogger.Log($"[MainWindow] Right pane navigated to: {path}");
+            var root = ViewModel.GetRightPaneInitialRootPath();
+            await ViewModel.RightExplorer.NavigateToPath(path, root);
+            Helpers.DebugLogger.Log($"[MainWindow] Right pane navigated to: {path} (root={root ?? "default"})");
         }
 
         #endregion

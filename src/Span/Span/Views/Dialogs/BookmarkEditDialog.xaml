@@ -29,6 +29,7 @@
         <TextBox x:Name="RemoteBox"/>
 
         <CheckBox x:Name="SyncBrowsingCheck"/>
+        <CheckBox x:Name="OpenAsRootCheck"/>
 
         <TextBlock x:Name="HintText"
                    FontSize="11"

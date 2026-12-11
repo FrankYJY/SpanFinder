@@ -147,14 +147,25 @@ untracked remote-workflow files are present.
 - **Collapsed sidebar**: the expand button is now bottom-aligned with the
   sidebar footer instead of floating at the top of the 36px rail.
 
-### Navigation model — open question
-The current Miller view is rooted at the folder when opened from the sidebar
-(`NavigateTo` creates one column), but address-bar/breadcrumb navigation builds
-the ancestor chain from the drive root (`NavigateToPath`). A proposed next step
-is an explicit per-pane **RootPath**: right-click a folder → "set as root",
-breadcrumb root chip, back/forward preserving root, and "reset to connection
-default". This is not implemented yet; see the design discussion in the
-conversation.
+### Navigation model — implemented (2026-12-11)
+The Miller view now has an explicit per-pane **RootPath**:
+- Columns are built from RootPath to CurrentPath. Sidebar/favorite folder opening
+  roots the view at that folder; remote connections root at the connection's
+  configured RemotePath.
+- Address-bar navigation keeps the current root when the target is inside it;
+  otherwise it re-roots to the target's drive root (local) or connection default
+  (remote).
+- **Up stops at RootPath**; **Alt+Up** (and the root menu) goes to the parent
+  above the root.
+- Right-click a folder → **Set as root for this view** or **Open in new tab
+  rooted here**. The toolbar pin shows the active pane's root and offers
+  go-to-root, go-above-root, use-current-folder-as-root, and reset-to-default.
+- Bookmarks can be opened with **Open as this view's root** (`OpenAsRoot`).
+- RootPath is persisted per tab (`TabStateDto.RootPath`), for the split right
+  pane (`RightPaneRootPath`), and in workspaces. Existing sessions without a
+  root fall back to the drive/connection default.
+- Regression tests: `MillerRootHelperTests` (containment/parent/normalization)
+  and a `TabStateDto` root JSON round-trip.
 
 ## What is implemented
 

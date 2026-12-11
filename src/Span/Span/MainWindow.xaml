@@ -315,6 +315,17 @@
                             Visibility="{x:Bind IsNotSplitVisible(ViewModel.IsSplitViewEnabled), Mode=OneWay}">
                         <FontIcon x:Name="PreviewToggleIcon" Glyph="&#xE8A0;" FontSize="14"/>
                     </Button>
+                    <Button x:Name="RootPathButton" AutomationProperties.AutomationId="Button_RootPath"
+                            Style="{StaticResource UnifiedButtonStyle}"
+                            Visibility="Collapsed"
+                            Click="OnRootPathButtonClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xE718;" FontSize="13"/>
+                            <TextBlock x:Name="RootPathButtonText" FontSize="11"
+                                       MaxWidth="120" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="HostBookmarksButton" AutomationProperties.AutomationId="Button_HostBookmarks"
                             Style="{StaticResource UnifiedButtonStyle}"
                             Visibility="Collapsed"

@@ -68,6 +68,48 @@ namespace Span.ViewModels
         [NotifyPropertyChangedFor(nameof(CurrentFolderName))]
         private string _currentPath = string.Empty;
 
+        /// <summary>
+        /// Miller ビューの展開開始点。このパスより上の祖先は列にしない。
+        /// 空の場合は現在のパスから既定のルート（ドライブ/接続の既定ディレクトリ）を決める。
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasRootPath))]
+        [NotifyPropertyChangedFor(nameof(RootDisplayName))]
+        private string _rootPath = string.Empty;
+
+        public bool HasRootPath => !string.IsNullOrWhiteSpace(RootPath);
+
+        public string RootDisplayName
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(RootPath)) return string.Empty;
+
+                if (FileSystemRouter.IsRemotePath(RootPath))
+                {
+                    var remote = FileSystemRouter.ExtractRemotePath(RootPath).TrimEnd('/');
+                    if (string.IsNullOrEmpty(remote)) return FileSystemRouter.GetUriPrefix(RootPath);
+                    return remote.Split('/').LastOrDefault(s => s.Length > 0) ?? remote;
+                }
+
+                if (Helpers.ArchivePathHelper.IsArchivePath(RootPath))
+                {
+                    var (archiveFile, _) = Helpers.ArchivePathHelper.Parse(RootPath);
+                    return System.IO.Path.GetFileName(archiveFile);
+                }
+
+                var trimmed = RootPath.TrimEnd('\\', '/');
+                var name = System.IO.Path.GetFileName(trimmed);
+                return string.IsNullOrEmpty(name) ? RootPath : name;
+            }
+        }
+
+        partial void OnRootPathChanged(string value)
+        {
+            UpdatePathSegments(CurrentPath);
+            UpdatePathHighlights();
+        }
+
         public string CurrentFolderName => System.IO.Path.GetFileName(CurrentPath) is string s && !string.IsNullOrEmpty(s) ? s : CurrentPath;
 
         /// <summary>
@@ -194,8 +236,9 @@ namespace Span.ViewModels
 
         // ── Back/Forward Navigation History ──
         private const int MaxHistorySize = 50;
-        private readonly Stack<string> _backStack = new();
-        private readonly Stack<string> _forwardStack = new();
+        private sealed record NavigationHistoryEntry(string Path, string RootPath);
+        private readonly Stack<NavigationHistoryEntry> _backStack = new();
+        private readonly Stack<NavigationHistoryEntry> _forwardStack = new();
         private bool _isNavigatingHistory = false;
 
         [ObservableProperty]
@@ -248,7 +291,7 @@ namespace Span.ViewModels
             if (string.Equals(current, newPath, System.StringComparison.OrdinalIgnoreCase)) return;
 
             // Push current to back stack
-            _backStack.Push(current);
+            _backStack.Push(new NavigationHistoryEntry(current, RootPath));
 
             // Trim to max size
             if (_backStack.Count > MaxHistorySize)
@@ -272,12 +315,12 @@ namespace Span.ViewModels
         {
             if (_backStack.Count == 0) return;
 
-            var previousPath = _backStack.Pop();
+            var previous = _backStack.Pop();
 
             // Push current path to forward stack
             if (!string.IsNullOrEmpty(CurrentPath))
             {
-                _forwardStack.Push(CurrentPath);
+                _forwardStack.Push(new NavigationHistoryEntry(CurrentPath, RootPath));
             }
 
             UpdateHistoryState();
@@ -286,15 +329,15 @@ namespace Span.ViewModels
             _isNavigatingHistory = true;
             try
             {
-                if (FileSystemRouter.IsRemotePath(previousPath)
-                    || Helpers.ArchivePathHelper.IsArchivePath(previousPath)
-                    || System.IO.Directory.Exists(previousPath))
+                if (FileSystemRouter.IsRemotePath(previous.Path)
+                    || Helpers.ArchivePathHelper.IsArchivePath(previous.Path)
+                    || System.IO.Directory.Exists(previous.Path))
                 {
-                    await NavigateToPath(previousPath);
+                    await NavigateToPath(previous.Path, previous.RootPath);
                 }
                 else
                 {
-                    Helpers.DebugLogger.Log($"[GoBack] Path no longer exists: {previousPath}");
+                    Helpers.DebugLogger.Log($"[GoBack] Path no longer exists: {previous.Path}");
                     // Try the next entry
                     _isNavigatingHistory = false;
                     await GoBack();
@@ -306,7 +349,7 @@ namespace Span.ViewModels
                 _isNavigatingHistory = false;
             }
 
-            Helpers.DebugLogger.Log($"[GoBack] Navigated to: {previousPath} (back={_backStack.Count}, forward={_forwardStack.Count})");
+            Helpers.DebugLogger.Log($"[GoBack] Navigated to: {previous.Path} (back={_backStack.Count}, forward={_forwardStack.Count})");
         }
 
         /// <summary>
@@ -316,12 +359,12 @@ namespace Span.ViewModels
         {
             if (_forwardStack.Count == 0) return;
 
-            var nextPath = _forwardStack.Pop();
+            var next = _forwardStack.Pop();
 
             // Push current path to back stack
             if (!string.IsNullOrEmpty(CurrentPath))
             {
-                _backStack.Push(CurrentPath);
+                _backStack.Push(new NavigationHistoryEntry(CurrentPath, RootPath));
             }
 
             UpdateHistoryState();
@@ -330,15 +373,15 @@ namespace Span.ViewModels
             _isNavigatingHistory = true;
             try
             {
-                if (FileSystemRouter.IsRemotePath(nextPath)
-                    || Helpers.ArchivePathHelper.IsArchivePath(nextPath)
-                    || System.IO.Directory.Exists(nextPath))
+                if (FileSystemRouter.IsRemotePath(next.Path)
+                    || Helpers.ArchivePathHelper.IsArchivePath(next.Path)
+                    || System.IO.Directory.Exists(next.Path))
                 {
-                    await NavigateToPath(nextPath);
+                    await NavigateToPath(next.Path, next.RootPath);
                 }
                 else
                 {
-                    Helpers.DebugLogger.Log($"[GoForward] Path no longer exists: {nextPath}");
+                    Helpers.DebugLogger.Log($"[GoForward] Path no longer exists: {next.Path}");
                     // Try the next entry
                     _isNavigatingHistory = false;
                     await GoForward();
@@ -350,7 +393,7 @@ namespace Span.ViewModels
                 _isNavigatingHistory = false;
             }
 
-            Helpers.DebugLogger.Log($"[GoForward] Navigated to: {nextPath} (back={_backStack.Count}, forward={_forwardStack.Count})");
+            Helpers.DebugLogger.Log($"[GoForward] Navigated to: {next.Path} (back={_backStack.Count}, forward={_forwardStack.Count})");
         }
 
         /// <summary>
@@ -368,7 +411,7 @@ namespace Span.ViewModels
         /// </summary>
         public List<string> GetBackHistory()
         {
-            return _backStack.ToList();
+            return _backStack.Select(e => e.Path).ToList();
         }
 
         /// <summary>
@@ -377,7 +420,7 @@ namespace Span.ViewModels
         /// </summary>
         public List<string> GetForwardHistory()
         {
-            return _forwardStack.ToList();
+            return _forwardStack.Select(e => e.Path).ToList();
         }
 
         /// <summary>
@@ -391,22 +434,22 @@ namespace Span.ViewModels
             // Push current path to forward stack
             if (!string.IsNullOrEmpty(CurrentPath))
             {
-                _forwardStack.Push(CurrentPath);
+                _forwardStack.Push(new NavigationHistoryEntry(CurrentPath, RootPath));
             }
 
             // Pop entries from back stack; entries before the target go to forward stack
-            string targetPath = string.Empty;
+            NavigationHistoryEntry? target = null;
             for (int i = 0; i <= index; i++)
             {
-                var path = _backStack.Pop();
+                var entry = _backStack.Pop();
                 if (i == index)
                 {
-                    targetPath = path;
+                    target = entry;
                 }
                 else
                 {
                     // Intermediate entries go to forward stack
-                    _forwardStack.Push(path);
+                    _forwardStack.Push(entry);
                 }
             }
 
@@ -415,9 +458,10 @@ namespace Span.ViewModels
             _isNavigatingHistory = true;
             try
             {
-                if (FileSystemRouter.IsRemotePath(targetPath) || System.IO.Directory.Exists(targetPath))
+                if (target != null &&
+                    (FileSystemRouter.IsRemotePath(target.Path) || System.IO.Directory.Exists(target.Path)))
                 {
-                    await NavigateToPath(targetPath);
+                    await NavigateToPath(target.Path, target.RootPath);
                 }
             }
             finally
@@ -425,7 +469,7 @@ namespace Span.ViewModels
                 _isNavigatingHistory = false;
             }
 
-            Helpers.DebugLogger.Log($"[NavigateToBackHistoryEntry] Navigated to index {index}: {targetPath}");
+            Helpers.DebugLogger.Log($"[NavigateToBackHistoryEntry] Navigated to index {index}: {target?.Path}");
         }
 
         /// <summary>
@@ -439,22 +483,22 @@ namespace Span.ViewModels
             // Push current path to back stack
             if (!string.IsNullOrEmpty(CurrentPath))
             {
-                _backStack.Push(CurrentPath);
+                _backStack.Push(new NavigationHistoryEntry(CurrentPath, RootPath));
             }
 
             // Pop entries from forward stack; entries before the target go to back stack
-            string targetPath = string.Empty;
+            NavigationHistoryEntry? target = null;
             for (int i = 0; i <= index; i++)
             {
-                var path = _forwardStack.Pop();
+                var entry = _forwardStack.Pop();
                 if (i == index)
                 {
-                    targetPath = path;
+                    target = entry;
                 }
                 else
                 {
                     // Intermediate entries go to back stack
-                    _backStack.Push(path);
+                    _backStack.Push(entry);
                 }
             }
 
@@ -463,9 +507,10 @@ namespace Span.ViewModels
             _isNavigatingHistory = true;
             try
             {
-                if (FileSystemRouter.IsRemotePath(targetPath) || System.IO.Directory.Exists(targetPath))
+                if (target != null &&
+                    (FileSystemRouter.IsRemotePath(target.Path) || System.IO.Directory.Exists(target.Path)))
                 {
-                    await NavigateToPath(targetPath);
+                    await NavigateToPath(target.Path, target.RootPath);
                 }
             }
             finally
@@ -473,7 +518,7 @@ namespace Span.ViewModels
                 _isNavigatingHistory = false;
             }
 
-            Helpers.DebugLogger.Log($"[NavigateToForwardHistoryEntry] Navigated to index {index}: {targetPath}");
+            Helpers.DebugLogger.Log($"[NavigateToForwardHistoryEntry] Navigated to index {index}: {target?.Path}");
         }
 
         private void UpdatePathSegments(string path)
@@ -523,6 +568,7 @@ namespace Span.ViewModels
                             internalParts[i], segPath, i == internalParts.Length - 1));
                     }
                 }
+                TrimPathSegmentsToRoot();
                 return;
             }
 
@@ -547,6 +593,7 @@ namespace Span.ViewModels
                         cumulative,
                         i == segments.Length - 1));
                 }
+                TrimPathSegmentsToRoot();
                 return;
             }
 
@@ -595,6 +642,28 @@ namespace Span.ViewModels
                     PathSegments.Add(new PathSegment(parts[i], accumulated, isLast: i == parts.Length - 1));
                 }
             }
+
+            TrimPathSegmentsToRoot();
+        }
+
+        private void TrimPathSegmentsToRoot()
+        {
+            if (string.IsNullOrWhiteSpace(RootPath) || PathSegments.Count == 0)
+                return;
+
+            int rootIndex = -1;
+            for (int i = 0; i < PathSegments.Count; i++)
+            {
+                if (PathsEqual(PathSegments[i].FullPath, RootPath))
+                {
+                    rootIndex = i;
+                    break;
+                }
+            }
+
+            if (rootIndex <= 0) return;
+            for (int i = 0; i < rootIndex; i++)
+                PathSegments.RemoveAt(0);
         }
 
         /// <summary>
@@ -628,6 +697,10 @@ namespace Span.ViewModels
             // Push current path to history before navigating
             PushToHistory(folder.Path);
 
+            // A folder opened from the sidebar/favorite becomes the root of this
+            // Miller view: only one column, no drive/connection ancestors.
+            RootPath = folder.Path;
+
             CancelInflightAndPrewarm();
 
             // 경량 정리 — 구독 해제 + 진행 중 썸네일 태스크 취소
@@ -647,6 +720,7 @@ namespace Span.ViewModels
             Interlocked.Increment(ref _autoNavSuppressCount);
 
             var rootVm = new FolderViewModel(folder, _fileService);
+            rootVm.SuppressInitialSelection = true;
             try
             {
                 AddColumn(rootVm);                          // 즉시 UI에 추가 → ProgressRing 표시
@@ -687,7 +761,7 @@ namespace Span.ViewModels
         /// 루트 드라이브부터 대상 폴더까지 전체 계층을 Miller Columns로 구성.
         /// 예: D:\foo\bar → [D:\] > [foo] > [bar] 세 개의 컬럼 표시.
         /// </summary>
-        public async Task NavigateToPath(string path)
+        public async Task NavigateToPath(string path, string? rootPathOverride = null)
         {
             if (string.IsNullOrWhiteSpace(path)) return;
 
@@ -708,7 +782,7 @@ namespace Span.ViewModels
             // 원격 경로: Directory.Exists 스킵, URI 그대로 사용
             if (FileSystemRouter.IsRemotePath(path))
             {
-                await NavigateToRemotePath(path);
+                await NavigateToRemoteHierarchyAsync(path, rootPathOverride);
                 return;
             }
 
@@ -753,9 +827,10 @@ namespace Span.ViewModels
             // Push current path to history before navigating
             PushToHistory(path);
 
-            // Get root and relative parts
-            var root = System.IO.Path.GetPathRoot(path);
-            if (string.IsNullOrEmpty(root)) return;
+            // Get the expansion root: an explicit override (history), the current
+            // root if the target is inside it, or the drive/connection default.
+            var root = ResolveLocalRoot(path, rootPathOverride);
+            RootPath = root;
 
             var relative = path.Substring(root.Length);
             var parts = string.IsNullOrEmpty(relative)
@@ -793,6 +868,8 @@ namespace Span.ViewModels
                 for (int i = 0; i < startIndex; i++)
                     startPath = System.IO.Path.Combine(startPath, parts[i]);
 
+                // RootPath must match the leftmost visible column.
+                RootPath = startPath;
                 Helpers.DebugLogger.Log($"[NavigateToPath] Deep path optimization: {parts.Length + 1} levels → showing last {MaxMillerColumns + 1} columns from '{startPath}'");
             }
             else
@@ -823,14 +900,20 @@ namespace Span.ViewModels
                 var columnVms = new FolderViewModel[columnCount];
 
                 columnVms[0] = new FolderViewModel(
-                    new FolderItem { Name = startName, Path = startPath }, _fileService);
+                    new FolderItem { Name = startName, Path = startPath }, _fileService)
+                {
+                    SuppressInitialSelection = true
+                };
 
                 string accumulatedPath = startPath;
                 for (int i = startIndex; i < parts.Length; i++)
                 {
                     accumulatedPath = System.IO.Path.Combine(accumulatedPath, parts[i]);
                     columnVms[i - startIndex + 1] = new FolderViewModel(
-                        new FolderItem { Name = parts[i], Path = accumulatedPath }, _fileService);
+                        new FolderItem { Name = parts[i], Path = accumulatedPath }, _fileService)
+                    {
+                        SuppressInitialSelection = true
+                    };
                 }
 
                 // ── Phase 2: 모든 컬럼을 즉시 UI에 추가 (ProgressRing 즉시 표시) ──
@@ -917,31 +1000,206 @@ namespace Span.ViewModels
             }
         }
 
-        private async Task NavigateToRemotePath(string uriPath)
+        private async Task NavigateToRemoteHierarchyAsync(string uriPath, string? rootPathOverride)
         {
-            // Push current path to history before navigating
+            if (string.IsNullOrWhiteSpace(uriPath)) return;
+
             PushToHistory(uriPath);
 
-            var folder = new FolderItem
-            {
-                Name = System.Uri.TryCreate(uriPath, System.UriKind.Absolute, out var uri)
-                    ? uri.AbsolutePath.Split('/').LastOrDefault(s => s.Length > 0) ?? uri.Host
-                    : uriPath,
-                Path = uriPath
-            };
+            var prefix = FileSystemRouter.GetUriPrefix(uriPath);
+            var effectiveRoot = ResolveRemoteRoot(uriPath, rootPathOverride);
+            var rootRemote = NormalizeRemoteDir(FileSystemRouter.ExtractRemotePath(effectiveRoot));
+            var targetRemote = NormalizeRemoteDir(FileSystemRouter.ExtractRemotePath(uriPath));
 
-            // Use _isNavigatingHistory to prevent NavigateTo from pushing duplicate history
-            var wasNavigating = _isNavigatingHistory;
-            _isNavigatingHistory = true;
+            if (!IsRemotePathWithin(uriPath, effectiveRoot))
+            {
+                effectiveRoot = prefix + "/";
+                rootRemote = "/";
+            }
+
+            string relative;
+            if (rootRemote == "/")
+            {
+                relative = targetRemote == "/" ? string.Empty : targetRemote.TrimStart('/');
+            }
+            else if (string.Equals(targetRemote, rootRemote, StringComparison.Ordinal))
+            {
+                relative = string.Empty;
+            }
+            else if (targetRemote.StartsWith(rootRemote + "/", StringComparison.Ordinal))
+            {
+                relative = targetRemote[(rootRemote.Length + 1)..];
+            }
+            else
+            {
+                effectiveRoot = prefix + "/";
+                rootRemote = "/";
+                relative = targetRemote == "/" ? string.Empty : targetRemote.TrimStart('/');
+            }
+
+            var parts = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            const int maxRemoteColumns = 8;
+            if (parts.Length > maxRemoteColumns)
+            {
+                int skip = parts.Length - maxRemoteColumns;
+                var startRemote = rootRemote;
+                for (int i = 0; i < skip; i++)
+                    startRemote = startRemote == "/" ? "/" + parts[i] : startRemote + "/" + parts[i];
+
+                rootRemote = NormalizeRemoteDir(startRemote);
+                effectiveRoot = prefix + rootRemote;
+                parts = parts[skip..];
+            }
+
+            RootPath = effectiveRoot;
+
+            Interlocked.Increment(ref _autoNavSuppressCount);
             try
             {
-                await NavigateTo(folder);
+                foreach (var col in Columns)
+                {
+                    col.PropertyChanged -= FolderVm_PropertyChanged;
+                    col.LoadError -= OnColumnLoadError;
+                    col.CancelLoading();
+                    col.SelectedChild = null;
+                }
+                Columns.Clear();
+
+                var columnVms = new List<FolderViewModel>
+                {
+                    new(new FolderItem
+                    {
+                        Name = GetRemoteFolderName(effectiveRoot),
+                        Path = effectiveRoot
+                    }, _fileService)
+                    {
+                        SuppressInitialSelection = true
+                    }
+                };
+
+                var accumulated = rootRemote;
+                foreach (var part in parts)
+                {
+                    accumulated = accumulated == "/" ? "/" + part : accumulated + "/" + part;
+                    columnVms.Add(new FolderViewModel(
+                        new FolderItem
+                        {
+                            Name = Uri.UnescapeDataString(part),
+                            Path = prefix + accumulated
+                        }, _fileService)
+                    {
+                        SuppressInitialSelection = true
+                    });
+                }
+
+                for (int i = 0; i < columnVms.Count; i++)
+                {
+                    if (i > 0)
+                        columnVms[i - 1].SelectedChild = columnVms[i];
+                    AddColumn(columnVms[i]);
+                }
+
+                CurrentPath = uriPath;
+                SelectedFile = null;
+
+                await Task.WhenAll(columnVms.Select(vm => vm.EnsureChildrenLoadedAsync()));
+
+                for (int i = 0; i < columnVms.Count - 1; i++)
+                {
+                    var nextPath = columnVms[i + 1].Path;
+                    var match = columnVms[i].Children.FirstOrDefault(c =>
+                        c.Path.Equals(nextPath, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                        columnVms[i].SelectedChild = match;
+                }
+
+                // Clear an initial focus-induced selection in the target column.
+                await Task.Delay(250);
+                var last = columnVms[^1];
+                if (last.SelectedChild != null)
+                {
+                    last.SelectedItems.Clear();
+                    last.SelectedChild = null;
+                }
+
+                UpdatePathHighlights();
+                SetActiveColumn(last);
             }
             finally
             {
-                _isNavigatingHistory = wasNavigating;
+                Interlocked.Decrement(ref _autoNavSuppressCount);
             }
         }
+
+        private string ResolveRemoteRoot(string target, string? rootPathOverride)
+        {
+            if (!string.IsNullOrEmpty(rootPathOverride) &&
+                IsRemotePathWithin(target, rootPathOverride))
+                return rootPathOverride;
+
+            if (!string.IsNullOrEmpty(RootPath) &&
+                IsRemotePathWithin(target, RootPath))
+                return RootPath;
+
+            var prefix = FileSystemRouter.GetUriPrefix(target);
+            try
+            {
+                var connections = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+                var conn = connections.SavedConnections.FirstOrDefault(c =>
+                    c.Protocol != RemoteProtocol.SMB &&
+                    string.Equals(
+                        FileSystemRouter.GetUriPrefix(c.ToUri()),
+                        prefix,
+                        StringComparison.OrdinalIgnoreCase));
+
+                if (conn != null)
+                {
+                    var remoteRoot = NormalizeRemoteDir(conn.RemotePath);
+                    var rootUri = prefix + remoteRoot;
+                    if (IsRemotePathWithin(target, rootUri))
+                        return rootUri;
+                }
+            }
+            catch { }
+
+            return prefix + "/";
+        }
+
+        private static bool IsRemotePathWithin(string target, string root)
+            => MillerRootHelper.IsRemotePathWithin(target, root);
+
+        private static string NormalizeRemoteDir(string? path)
+            => MillerRootHelper.NormalizeRemoteDir(path);
+
+        private static string GetRemoteFolderName(string uriPath)
+        {
+            if (Uri.TryCreate(uriPath, UriKind.Absolute, out var uri))
+            {
+                var remote = NormalizeRemoteDir(FileSystemRouter.ExtractRemotePath(uriPath));
+                if (remote == "/") return $"{uri.Host}:{uri.Port}";
+                var last = remote.Split('/').LastOrDefault(s => s.Length > 0);
+                if (!string.IsNullOrEmpty(last)) return Uri.UnescapeDataString(last);
+                return $"{uri.Host}:{uri.Port}";
+            }
+            return uriPath;
+        }
+
+        private string ResolveLocalRoot(string path, string? rootPathOverride)
+        {
+            if (!string.IsNullOrEmpty(rootPathOverride) &&
+                IsLocalPathWithin(path, rootPathOverride))
+                return rootPathOverride;
+
+            if (!string.IsNullOrEmpty(RootPath) &&
+                IsLocalPathWithin(path, RootPath))
+                return RootPath;
+
+            var driveRoot = System.IO.Path.GetPathRoot(path);
+            return string.IsNullOrEmpty(driveRoot) ? path : driveRoot;
+        }
+
+        private static bool IsLocalPathWithin(string path, string root)
+            => MillerRootHelper.IsLocalPathWithin(path, root);
 
         /// <summary>
         /// 브레드크럼 세그먼트 클릭 시 해당 경로까지 탐색.
@@ -1058,6 +1316,8 @@ namespace Span.ViewModels
                 // Remove columns after current
                 RemoveColumnsFrom(nextIndex + 1);
 
+                folder.SuppressInitialSelection = true;
+
                 // Replace or add the new column FIRST → ProgressRing 즉시 표시
                 if (nextIndex < Columns.Count)
                 {
@@ -1110,6 +1370,13 @@ namespace Span.ViewModels
 
             var currentPath = CurrentFolder.Path;
 
+            // Up stops at the explicit Miller root. Use Alt+Up to go above it.
+            if (!string.IsNullOrEmpty(RootPath) && PathsEqual(currentPath, RootPath))
+            {
+                Helpers.DebugLogger.Log($"[NavigateUp] At root '{RootPath}', staying put");
+                return;
+            }
+
             // 원격 경로: URI에서 마지막 세그먼트 제거
             if (FileSystemRouter.IsRemotePath(currentPath))
             {
@@ -1138,6 +1405,94 @@ namespace Span.ViewModels
             // NavigateToPath will handle PushToHistory internally
             _ = NavigateToPath(parentPath);
         }
+
+        /// <summary>
+        /// Alt+Up: leave the current Miller root and navigate to its parent,
+        /// making that parent the new root.
+        /// </summary>
+        public async Task NavigateUpAboveRootAsync()
+        {
+            if (string.IsNullOrEmpty(RootPath))
+            {
+                NavigateUp();
+                return;
+            }
+
+            var parent = GetParentPath(RootPath);
+            if (string.IsNullOrEmpty(parent))
+                return;
+
+            await NavigateToPath(parent, parent);
+        }
+
+        /// <summary>
+        /// Make <paramref name="rootPath"/> the start of this Miller view.
+        /// When <paramref name="navigateToRoot"/> is false and the current path is
+        /// inside the new root, keep the current path and only rebuild the columns.
+        /// </summary>
+        public async Task SetRootAsync(string rootPath, bool navigateToRoot = true)
+        {
+            if (string.IsNullOrWhiteSpace(rootPath)) return;
+
+            RootPath = rootPath;
+            bool currentInside = !string.IsNullOrEmpty(CurrentPath) &&
+                                 (IsLocalPathWithin(CurrentPath, rootPath) ||
+                                  IsRemotePathWithin(CurrentPath, rootPath) ||
+                                  PathsEqual(CurrentPath, rootPath));
+
+            string target = navigateToRoot || !currentInside ? rootPath : CurrentPath;
+            await NavigateToPath(target, rootPath);
+        }
+
+        /// <summary>Restore the drive/connection default root while keeping the current folder.</summary>
+        public async Task ResetRootToDefaultAsync()
+        {
+            if (string.IsNullOrEmpty(CurrentPath)) return;
+
+            var defaultRoot = GetDefaultRootForPath(CurrentPath);
+            await NavigateToPath(CurrentPath, defaultRoot);
+        }
+
+        private static string GetDefaultRootForPath(string path)
+        {
+            if (FileSystemRouter.IsRemotePath(path))
+            {
+                var prefix = FileSystemRouter.GetUriPrefix(path);
+                try
+                {
+                    var connections = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+                    var conn = connections.SavedConnections.FirstOrDefault(c =>
+                        c.Protocol != RemoteProtocol.SMB &&
+                        string.Equals(
+                            FileSystemRouter.GetUriPrefix(c.ToUri()),
+                            prefix,
+                            StringComparison.OrdinalIgnoreCase));
+
+                    if (conn != null)
+                    {
+                        var remoteRoot = NormalizeRemoteDir(conn.RemotePath);
+                        var rootUri = prefix + remoteRoot;
+                        if (IsRemotePathWithin(path, rootUri))
+                            return rootUri;
+                    }
+                }
+                catch { }
+
+                return prefix + "/";
+            }
+
+            if (Helpers.ArchivePathHelper.IsArchivePath(path))
+                return path;
+
+            var driveRoot = System.IO.Path.GetPathRoot(path);
+            return string.IsNullOrEmpty(driveRoot) ? path : driveRoot;
+        }
+
+        private static string? GetParentPath(string path)
+            => MillerRootHelper.GetParentPath(path);
+
+        private static bool PathsEqual(string a, string b)
+            => MillerRootHelper.PathsEqual(a, b);
 
         private void AddColumn(FolderViewModel folderVm)
         {

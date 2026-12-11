@@ -299,6 +299,7 @@ namespace Span.ViewModels
                 if (!string.IsNullOrEmpty(RightExplorer?.CurrentPath) && RightExplorer.CurrentPath != "PC")
                 {
                     settings.Values["RightPanePath"] = RightExplorer.CurrentPath;
+                    settings.Values["RightPaneRootPath"] = RightExplorer.RootPath ?? "";
                 }
 
                 Helpers.DebugLogger.Log($"[MainViewModel] Split state saved: {IsSplitViewEnabled}");

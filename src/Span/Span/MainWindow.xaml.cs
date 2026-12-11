@@ -2650,6 +2650,8 @@ namespace Span
                     {
                         _previousViewMode = newMode;
                         SetViewModeVisibility(newMode);
+                        UpdateBookmarkButtonsState();
+                        UpdateRootPathButtonState();
                     }
                     FocusActiveView();
                 }
@@ -2879,6 +2881,10 @@ namespace Span
                     // Downloads folder: deferred auto-grouping after children load
                     ScheduleDownloadsGroupingIfNeeded(explorer);
                 });
+            }
+            else if (e.PropertyName == nameof(ExplorerViewModel.RootPath))
+            {
+                Helpers.DispatcherHelper.SafeEnqueue(DispatcherQueue, UpdateRootPathButtonState);
             }
             else if (e.PropertyName == nameof(ExplorerViewModel.HasActiveSearchResults) ||
                      e.PropertyName == nameof(ExplorerViewModel.IsRecursiveSearching))
@@ -5746,6 +5752,10 @@ namespace Span
                     parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent) as Grid;
                 if (parent?.DataContext is FolderViewModel folderVm)
                 {
+                    // A real pointer interaction means the next selection is user-driven;
+                    // do not swallow it as an initial focus selection.
+                    folderVm.SuppressInitialSelection = false;
+
                     if (ViewModel.IsSplitViewEnabled && IsDescendant(RightPaneContainer, grid))
                     {
                         ViewModel.ActivePane = ActivePane.Right;
@@ -5803,6 +5813,22 @@ namespace Span
             }
 
             if (listView == null || folderVm == null) return;
+
+            // Ignore focus-induced selection of the first item in a freshly created
+            // column. The flag stays set until a real pointer/keyboard interaction;
+            // otherwise ListView can re-select the first row and auto-open it.
+            if (folderVm.SuppressInitialSelection)
+            {
+                if (listView.SelectedItems.Count == 1 &&
+                    ReferenceEquals(listView.SelectedItem, folderVm.Children.FirstOrDefault()) &&
+                    !ReferenceEquals(folderVm.SelectedChild, listView.SelectedItem))
+                {
+                    _isSyncingSelection = true;
+                    try { listView.SelectedItem = null; }
+                    finally { _isSyncingSelection = false; }
+                    return;
+                }
+            }
 
             // 다른 항목 선택 시 진행 중인 리네임 취소
             CancelAnyActiveRename();

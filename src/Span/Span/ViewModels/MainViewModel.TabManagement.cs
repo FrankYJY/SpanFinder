@@ -311,6 +311,7 @@ namespace Span.ViewModels
             {
                 Header = sourceTab.Header,
                 Path = sourceTab.Path,
+                RootPath = sourceTab.RootPath,
                 ViewMode = sourceTab.ViewMode,
                 IconSize = sourceTab.IconSize,
                 IsActive = false,
@@ -323,7 +324,8 @@ namespace Span.ViewModels
             // Navigate the new explorer to the source path
             if (!string.IsNullOrEmpty(sourceTab.Path) && sourceTab.ViewMode != ViewMode.Home)
             {
-                _ = explorer.NavigateToPath(sourceTab.Path);
+                _ = explorer.NavigateToPath(sourceTab.Path,
+                    string.IsNullOrEmpty(sourceTab.RootPath) ? null : sourceTab.RootPath);
             }
 
             SwitchToTab(insertIndex);
@@ -345,6 +347,7 @@ namespace Span.ViewModels
             if (tab.IconSize != CurrentIconSize)
                 tab.IconSize = CurrentIconSize;
             tab.Path = tab.Explorer?.CurrentPath ?? "";
+            tab.RootPath = tab.Explorer?.RootPath ?? "";
 
             // 분할뷰 상태 저장
             tab.IsSplitEnabled = IsSplitViewEnabled;
@@ -378,7 +381,8 @@ namespace Span.ViewModels
                 {
                     if (System.IO.Directory.Exists(tab.Path))
                     {
-                        await explorer.NavigateToPath(tab.Path);
+                        await explorer.NavigateToPath(tab.Path,
+                            string.IsNullOrEmpty(tab.RootPath) ? null : tab.RootPath);
                     }
                     else
                     {
@@ -412,7 +416,8 @@ namespace Span.ViewModels
                                      await RemoteSessionRestorer(tab.Path);
                     if (connected)
                     {
-                        await tab.Explorer.NavigateToPath(tab.Path);
+                        await tab.Explorer.NavigateToPath(tab.Path,
+                            string.IsNullOrEmpty(tab.RootPath) ? null : tab.RootPath);
                         Helpers.DebugLogger.Log(
                             $"[MainViewModel] Restored remote tab: {tab.Path}");
                         return;
@@ -427,7 +432,8 @@ namespace Span.ViewModels
 
                 if (System.IO.Directory.Exists(tab.Path))
                 {
-                    await tab.Explorer.NavigateToPath(tab.Path);
+                    await tab.Explorer.NavigateToPath(tab.Path,
+                        string.IsNullOrEmpty(tab.RootPath) ? null : tab.RootPath);
                 }
                 else
                 {
@@ -508,7 +514,8 @@ namespace Span.ViewModels
                 var dtos = Tabs
                     .Where(t => t.ViewMode != ViewMode.Settings && t.ViewMode != ViewMode.ActionLog) // 특수 탭은 세션 저장 제외
                     .Select(t => new TabStateDto(
-                        t.Id, t.Header, t.Path, (int)t.ViewMode, (int)t.IconSize
+                        t.Id, t.Header, t.Path, (int)t.ViewMode, (int)t.IconSize,
+                        string.IsNullOrEmpty(t.RootPath) ? null : t.RootPath
                     )).ToList();
 
                 settings.TabsJson = JsonSerializer.Serialize(dtos);
@@ -660,6 +667,7 @@ namespace Span.ViewModels
                             Id = dto.Id,
                             Header = startupViewMode == ViewMode.Home ? HomeLabel : dto.Header,
                             Path = dto.Path,
+                            RootPath = dto.RootPath ?? "",
                             ViewMode = startupViewMode,
                             IconSize = tabIconSize,
                             IsActive = false,
@@ -745,6 +753,7 @@ namespace Span.ViewModels
                     Id = dto.Id,
                     Header = dto.Header,
                     Path = dto.Path,
+                    RootPath = dto.RootPath ?? "",
                     ViewMode = tearViewMode,
                     IconSize = tearIconSize,
                     IsActive = true
@@ -778,7 +787,8 @@ namespace Span.ViewModels
                 // Navigate to path if not Home
                 if (tab.ViewMode != ViewMode.Home && !string.IsNullOrEmpty(tab.Path))
                 {
-                    await explorer.NavigateToPath(tab.Path);
+                    await explorer.NavigateToPath(tab.Path,
+                        string.IsNullOrEmpty(tab.RootPath) ? null : tab.RootPath);
                 }
 
                 Helpers.DebugLogger.Log($"[MainViewModel] Loaded tear-off tab: {tab.Header} @ {tab.Path}");
@@ -818,6 +828,22 @@ namespace Span.ViewModels
             return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         }
 
+        public string? GetRightPaneInitialRootPath()
+        {
+            try
+            {
+                var settings = Windows.Storage.ApplicationData.Current.LocalSettings;
+                if (settings.Values.TryGetValue("RightPaneRootPath", out var savedRoot) &&
+                    savedRoot is string root &&
+                    !string.IsNullOrWhiteSpace(root))
+                {
+                    return root;
+                }
+            }
+            catch (Exception ex) { Helpers.DebugLogger.Log($"[MainViewModel] RightPaneRootPath load failed: {ex.Message}"); }
+            return null;
+        }
+
         #endregion
 
         // =================================================================
@@ -840,7 +866,8 @@ namespace Span.ViewModels
                     tab.Header,
                     tab.Explorer?.CurrentPath ?? tab.Path ?? "",
                     (int)tab.ViewMode,
-                    (int)tab.IconSize
+                    (int)tab.IconSize,
+                    string.IsNullOrEmpty(tab.Explorer?.RootPath) ? null : tab.Explorer.RootPath
                 ));
             }
             return list;

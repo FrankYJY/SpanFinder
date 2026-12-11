@@ -252,6 +252,8 @@ public sealed partial class MainWindow
                         ? (_loc.Get("Bookmark_RemoveCurrent") ?? "Remove bookmark")
                         : (_loc.Get("Bookmark_AddCurrent") ?? "Bookmark this folder"));
             }
+
+            UpdateRootPathButtonState();
         }
         catch (Exception ex)
         {
@@ -306,6 +308,9 @@ public sealed partial class MainWindow
                 local = null;
             }
 
+            string? localRoot = bookmark.OpenAsRoot ? local : null;
+            string? remoteRoot = bookmark.OpenAsRoot ? remote : null;
+
             if (!string.IsNullOrWhiteSpace(local) && !string.IsNullOrWhiteSpace(remote))
             {
                 if (!ViewModel.IsSplitViewEnabled)
@@ -321,8 +326,10 @@ public sealed partial class MainWindow
                 string leftPath = leftIsLocal ? local! : remote!;
                 string rightPath = leftIsLocal ? remote! : local!;
 
-                await ViewModel.Explorer.NavigateToPath(leftPath);
-                await ViewModel.RightExplorer.NavigateToPath(rightPath);
+                await ViewModel.Explorer.NavigateToPath(
+                    leftPath, leftIsLocal ? localRoot : remoteRoot);
+                await ViewModel.RightExplorer.NavigateToPath(
+                    rightPath, leftIsLocal ? remoteRoot : localRoot);
                 ViewModel.ActivePane = leftIsLocal ? ActivePane.Right : ActivePane.Left;
             }
             else if (!string.IsNullOrWhiteSpace(remote))
@@ -330,14 +337,14 @@ public sealed partial class MainWindow
                 if (ViewModel.CurrentViewMode == ViewMode.Home)
                     ViewModel.SwitchViewMode(ViewMode.MillerColumns);
                 if (ViewModel.ActiveExplorer != null)
-                    await ViewModel.ActiveExplorer.NavigateToPath(remote);
+                    await ViewModel.ActiveExplorer.NavigateToPath(remote, remoteRoot);
             }
             else if (!string.IsNullOrWhiteSpace(local))
             {
                 if (ViewModel.CurrentViewMode == ViewMode.Home)
                     ViewModel.SwitchViewMode(ViewMode.MillerColumns);
                 if (ViewModel.ActiveExplorer != null)
-                    await ViewModel.ActiveExplorer.NavigateToPath(local);
+                    await ViewModel.ActiveExplorer.NavigateToPath(local, localRoot);
             }
 
             bookmark.LastUsedAt = DateTime.Now;

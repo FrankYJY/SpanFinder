@@ -97,6 +97,20 @@ public class TabStateDtoTests
     }
 
     [TestMethod]
+    public void RoundTrip_RootPath_Preserved()
+    {
+        var dto = new TabStateDto(
+            "id", "Rooted", @"D:\Projects\app", 0, 0,
+            RootPath: @"D:\Projects");
+
+        var json = JsonSerializer.Serialize(dto);
+        var restored = JsonSerializer.Deserialize<TabStateDto>(json);
+
+        Assert.AreEqual(@"D:\Projects", restored!.RootPath);
+        Assert.AreEqual(dto, restored);
+    }
+
+    [TestMethod]
     public void Deconstruct_PositionalRecord_Works()
     {
         var dto = new TabStateDto("a", "b", "c", 1, 2);

@@ -450,7 +450,9 @@ namespace Span.Services
             if (!isArchive)
             {
                 menu.Items.Add(CreateItem(_loc.Get("OpenInNewTab"), "\uE8A7", () => host.PerformOpenInNewTab(folder.Path), "T"));
+                menu.Items.Add(CreateItem(_loc.Get("Root_OpenInNewTabAsRoot"), "\uE8F1", () => host.PerformOpenFolderInNewTabAsRoot(folder.Path)));
             }
+            menu.Items.Add(CreateItem(_loc.Get("Root_SetAsRoot"), "\uE718", () => host.PerformSetFolderAsRoot(folder.Path)));
             if (!isRemote && !isArchive)
             {
                 menu.Items.Add(CreateItem(_loc.Get("OpenTerminal"), "\uE756", () => host.PerformOpenTerminal(folder.Path), "E"));

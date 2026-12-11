@@ -24,6 +24,8 @@ namespace Span.Models
         public List<string> Tags { get; set; } = new();
         public int Order { get; set; }
         public bool SyncBrowsing { get; set; }
+        /// <summary>열 때 이 북마크의 경로를 Miller 뷰의 루트로 사용한다.</summary>
+        public bool OpenAsRoot { get; set; }
         public BookmarkOpenMode OpenMode { get; set; } = BookmarkOpenMode.SplitView;
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime LastUsedAt { get; set; }

@@ -52,6 +52,8 @@ namespace Span.Services
         void PerformSelectNone();
         void PerformInvertSelection();
         void PerformOpenInNewTab(string folderPath);
+        void PerformSetFolderAsRoot(string folderPath);
+        void PerformOpenFolderInNewTabAsRoot(string folderPath);
         void PerformOpenTerminal(string folderPath);
         void PerformRefresh();
 

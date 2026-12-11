@@ -49,6 +49,7 @@ public sealed partial class BookmarkEditDialog : ContentDialog
         RemoteLabel.Text = _loc.Get("Bookmark_RemotePath");
         BrowseLocalButton.Content = _loc.Get("Browse");
         SyncBrowsingCheck.Content = _loc.Get("Bookmark_SyncBrowsing");
+        OpenAsRootCheck.Content = _loc.Get("Bookmark_OpenAsRoot");
         HintText.Text = _loc.Get("Bookmark_EditHint");
 
         PopulateConnections();
@@ -56,6 +57,7 @@ public sealed partial class BookmarkEditDialog : ContentDialog
         LocalBox.Text = _initialLocalPath ?? string.Empty;
         RemoteBox.Text = _initialRemotePath ?? string.Empty;
         SyncBrowsingCheck.IsChecked = existing?.SyncBrowsing ?? false;
+        OpenAsRootCheck.IsChecked = existing?.OpenAsRoot ?? false;
 
         if (string.IsNullOrWhiteSpace(NameBox.Text))
             NameBox.Text = SuggestName();
@@ -180,6 +182,7 @@ public sealed partial class BookmarkEditDialog : ContentDialog
         bookmark.LocalPath = local;
         bookmark.RemotePath = remote;
         bookmark.SyncBrowsing = SyncBrowsingCheck.IsChecked == true;
+        bookmark.OpenAsRoot = OpenAsRootCheck.IsChecked == true;
         if (_existing == null)
             bookmark.CreatedAt = DateTime.Now;
 

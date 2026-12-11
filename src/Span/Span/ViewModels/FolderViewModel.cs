@@ -207,6 +207,13 @@ namespace Span.ViewModels
         /// </summary>
         public int TotalChildCount => _allChildren?.Count ?? Children.Count;
 
+        /// <summary>
+        /// 새로 생성된 컬럼이 ListView 포커스 때문에 첫 항목을 자동 선택하는 것을
+        /// 한 번 무시하기 위한 플래그. 사용자가 직접 선택한 것이 아닌 초기 선택이
+        /// 폴더 자동 진입으로 이어지지 않게 한다.
+        /// </summary>
+        public bool SuppressInitialSelection { get; set; }
+
         [ObservableProperty]
         private FileSystemViewModel? _selectedChild;
 

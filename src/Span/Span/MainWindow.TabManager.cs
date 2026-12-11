@@ -2023,6 +2023,7 @@ namespace Span
                 {
                     Header = dto.Header,
                     Path = dto.Path,
+                    RootPath = dto.RootPath ?? "",
                     ViewMode = (ViewMode)dto.ViewMode,
                     IconSize = (ViewMode)dto.IconSize,
                     IsActive = false,
@@ -2033,7 +2034,7 @@ namespace Span
                 if (!string.IsNullOrEmpty(dto.Path) && (ViewMode)dto.ViewMode != ViewMode.Home)
                 {
                     explorer.EnableAutoNavigation = true;
-                    _ = explorer.NavigateToPath(dto.Path);
+                    _ = explorer.NavigateToPath(dto.Path, dto.RootPath);
                 }
 
                 // Insert at specific position or append
@@ -2292,6 +2293,7 @@ namespace Span
                     {
                         Header = header,
                         Path = path,
+                        RootPath = dto.RootPath ?? "",
                         ViewMode = viewMode,
                         IconSize = ViewMode.IconMedium,
                         Explorer = explorer
@@ -2320,7 +2322,7 @@ namespace Span
                     UpdateToolbarButtonStates();
                     SyncAddressBarControls(ViewModel.Explorer);
 
-                    _ = explorer.NavigateToPath(path);
+                    _ = explorer.NavigateToPath(path, dto.RootPath);
                 }
 
                 // 3단계: 이전 탭 제거 (새 탭이 이미 존재하므로 EnsureDefaultTab 트리거 안 됨)

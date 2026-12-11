@@ -19,6 +19,9 @@ namespace Span.Models
         [ObservableProperty]
         private string _path = string.Empty;
 
+        /// <summary>Miller ビューの展開開始点（このタブ固有）。</summary>
+        public string RootPath { get; set; } = string.Empty;
+
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsHomeModeVisible))]
         [NotifyPropertyChangedFor(nameof(IsNotHomeModeVisible))]

@@ -100,6 +100,7 @@
     <Compile Include="..\Span\Services\FolderContentCache.cs" Link="Sources\Services\FolderContentCache.cs" />
     <!-- Services - routing (pure C#) -->
     <Compile Include="..\Span\Services\FileSystemRouter.cs" Link="Sources\Services\FileSystemRouter.cs" />
+    <Compile Include="..\Span\Services\MillerRootHelper.cs" Link="Sources\Services\MillerRootHelper.cs" />
     <Compile Include="..\Span\Services\RemoteConnectionLock.cs" Link="Sources\Services\RemoteConnectionLock.cs" />
     <Compile Include="..\Span\Services\FolderSyncService.cs" Link="Sources\Services\FolderSyncService.cs" />
     <Compile Include="..\Span\Services\FtpProvider.cs" Link="Sources\Services\FtpProvider.cs" />

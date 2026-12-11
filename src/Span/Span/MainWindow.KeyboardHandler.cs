@@ -335,8 +335,8 @@ namespace Span
 
                     case Windows.System.VirtualKey.Up:
                         if (ViewModel.CurrentViewMode == ViewMode.RecycleBin) { e.Handled = true; return; }
-                        // Alt+Up: Navigate to parent directory (Explorer/Finder 표준)
-                        ViewModel.ActiveExplorer?.NavigateUp();
+                        // Alt+Up: leave the current Miller root and go to its parent.
+                        _ = ViewModel.ActiveExplorer?.NavigateUpAboveRootAsync();
                         e.Handled = true;
                         return;
 
@@ -1325,6 +1325,10 @@ namespace Span
             if (explorer == null) return;
             var columns = explorer.Columns;
             if (columns.Count == 0) return;
+
+            // Keyboard interaction means the next selection is user-driven.
+            foreach (var col in columns)
+                col.SuppressInitialSelection = false;
 
             int activeIndex = GetActiveColumnIndex();
             if (activeIndex < 0) activeIndex = columns.Count - 1;
