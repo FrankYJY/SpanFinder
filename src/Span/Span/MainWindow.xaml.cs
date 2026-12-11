@@ -831,6 +831,7 @@ namespace Span
             LocalizeViewModeTooltips();
             _loc.LanguageChanged += LocalizeViewModeTooltips;
             _loc.LanguageChanged += UpdateSidebarTooltips;
+            _loc.LanguageChanged += UpdateBookmarkButtonsState;
             // v1.4.15: 드라이브 표시명("로컬 디스크" 등)이 LoadDrivesAsync 시점 언어로 캐시되어
             // 언어 전환 후 이전 언어로 남는 버그 — 언어 변경 시 재생성.
             _loc.LanguageChanged += () => ViewModel?.RefreshDrives();
@@ -2669,6 +2670,15 @@ namespace Span
             {
                 // LeftExplorer가 교체됨 — Columns 구독 재연결 및 View 업데이트
                 ResubscribeLeftExplorer();
+                UpdateBookmarkButtonsState();
+            }
+            else if (e.PropertyName == nameof(MainViewModel.ActivePane) ||
+                     e.PropertyName == nameof(MainViewModel.IsSplitViewEnabled) ||
+                     e.PropertyName == nameof(MainViewModel.HasBookmarks))
+            {
+                UpdateBookmarkButtonsState();
+                if (e.PropertyName == nameof(MainViewModel.HasBookmarks))
+                    ApplySidebarSectionVisibility();
             }
             else if (e.PropertyName == nameof(MainViewModel.IsToastVisible))
             {
@@ -2863,6 +2873,8 @@ namespace Span
                     MainAddressBar.CurrentPath = explorer.CurrentPath ?? string.Empty;
                     LeftAddressBar.PathSegments = explorer.PathSegments;
                     LeftAddressBar.CurrentPath = explorer.CurrentPath ?? string.Empty;
+
+                    UpdateBookmarkButtonsState();
 
                     // Downloads folder: deferred auto-grouping after children load
                     ScheduleDownloadsGroupingIfNeeded(explorer);
@@ -4826,6 +4838,7 @@ namespace Span
             SidebarCloudSection.Visibility = _settings.SidebarShowCloud && ViewModel.HasCloudDrives ? v : c;
             SidebarNetworkSection.Visibility = _settings.SidebarShowNetwork && ViewModel.HasNetworkDrives ? v : c;
             SidebarRecycleBinSection.Visibility = _settings.SidebarShowRecycleBin ? v : c;
+            SidebarBookmarksSection.Visibility = _settings.SidebarShowBookmarks && ViewModel.HasBookmarks ? v : c;
         }
 
         /// <summary>

@@ -1,0 +1,38 @@
+<ContentDialog
+    x:Class="Span.Views.Dialogs.BookmarkEditDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    DefaultButton="Primary"
+    PrimaryButtonText="Save"
+    CloseButtonText="Cancel"
+    PrimaryButtonClick="OnPrimaryButtonClick">
+
+    <StackPanel Spacing="10" MinWidth="520">
+        <TextBlock x:Name="NameLabel" FontSize="12"/>
+        <TextBox x:Name="NameBox"/>
+
+        <TextBlock x:Name="ConnectionLabel" FontSize="12"/>
+        <ComboBox x:Name="ConnectionCombo" HorizontalAlignment="Stretch"/>
+
+        <TextBlock x:Name="LocalLabel" FontSize="12"/>
+        <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="LocalBox"/>
+            <Button x:Name="BrowseLocalButton" Grid.Column="1"
+                    Click="OnBrowseLocalClick" Padding="10,4"/>
+        </Grid>
+
+        <TextBlock x:Name="RemoteLabel" FontSize="12"/>
+        <TextBox x:Name="RemoteBox"/>
+
+        <CheckBox x:Name="SyncBrowsingCheck"/>
+
+        <TextBlock x:Name="HintText"
+                   FontSize="11"
+                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                   TextWrapping="Wrap"/>
+    </StackPanel>
+</ContentDialog>

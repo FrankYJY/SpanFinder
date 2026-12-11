@@ -48,6 +48,8 @@
     <Compile Include="..\Span\Models\TabStateDto.cs" Link="Sources\Models\TabStateDto.cs" />
     <Compile Include="..\Span\Models\ShortcutCommands.cs" Link="Sources\Models\ShortcutCommands.cs" />
     <Compile Include="..\Span\Models\ConnectionInfo.cs" Link="Sources\Models\ConnectionInfo.cs" />
+    <Compile Include="..\Span\Models\ConnectionGroup.cs" Link="Sources\Models\ConnectionGroup.cs" />
+    <Compile Include="..\Span\Models\LocationBookmark.cs" Link="Sources\Models\LocationBookmark.cs" />
     <Compile Include="..\Span\Models\CloudState.cs" Link="Sources\Models\CloudState.cs" />
     <Compile Include="..\Span\Models\SearchQuery.cs" Link="Sources\Models\SearchQuery.cs" />
     <Compile Include="..\Span\Models\ActionLogEntry.cs" Link="Sources\Models\ActionLogEntry.cs" />
@@ -106,6 +108,12 @@
     <Compile Include="..\Span\Models\RemoteTrustChallenge.cs" Link="Sources\Models\RemoteTrustChallenge.cs" />
     <Compile Include="..\Span\Services\RemoteTrustRequiredException.cs" Link="Sources\Services\RemoteTrustRequiredException.cs" />
     <Compile Include="..\Span\Services\IFileSystemProvider.cs" Link="Sources\Services\IFileSystemProvider.cs" />
+    <!-- Connection import/export adapters (pure C#, no WinUI) -->
+    <Compile Include="..\Span\Services\ConnectionTransfer\ConnectionTransferModels.cs" Link="Sources\Services\ConnectionTransfer\ConnectionTransferModels.cs" />
+    <Compile Include="..\Span\Services\ConnectionTransfer\IConnectionFormatAdapter.cs" Link="Sources\Services\ConnectionTransfer\IConnectionFormatAdapter.cs" />
+    <Compile Include="..\Span\Services\ConnectionTransfer\IniDocument.cs" Link="Sources\Services\ConnectionTransfer\IniDocument.cs" />
+    <Compile Include="..\Span\Services\ConnectionTransfer\SpanPackageCrypto.cs" Link="Sources\Services\ConnectionTransfer\SpanPackageCrypto.cs" />
+    <Compile Include="..\Span\Services\ConnectionTransfer\Adapters\*.cs" Link="Sources\Services\ConnectionTransfer\Adapters\%(Filename)%(Extension)" />
     <!-- Services - file watcher (pure C#) -->
     <Compile Include="..\Span\Services\FileSystemWatcherService.cs" Link="Sources\Services\FileSystemWatcherService.cs" />
     <!-- Services - action log (pure C#) -->

@@ -311,6 +311,21 @@
                             <TextBlock x:Name="NavSidebarText" Grid.Column="1" Text="사이드바" FontSize="13"
                                        VerticalAlignment="Center"/>
                         </Grid>
+                        <Grid x:Name="NavConnections" Height="28" Padding="12,0" Tag="Connections"
+                              Background="Transparent"
+                              Tapped="OnNavItemTapped"
+                              PointerEntered="OnNavItemPointerEntered" PointerExited="OnNavItemPointerExited"
+                              helpers:CursorHelper.IsHandCursor="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Grid.Column="0" Glyph="&#xE8F1;" FontSize="16"
+                                      Foreground="{ThemeResource SpanTextSecondaryBrush}"
+                                      VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBlock x:Name="NavConnectionsText" Grid.Column="1" Text="连接与迁移" FontSize="13"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
                         <!-- 그룹: 고급 -->
                         <TextBlock x:Name="NavGroupAdvanced" Text="고급"
                                    Style="{StaticResource CaptionTextBlockStyle}"
@@ -1682,6 +1697,13 @@
                                     <Rectangle Height="1" Fill="{ThemeResource SpanBorderSubtleBrush}" Margin="48,0,0,0" />
                                     <Grid Margin="48,0,0,0">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <FontIcon Grid.Column="0" Glyph="&#xE8F1;" FontSize="14" Foreground="{ThemeResource SpanAccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SidebarShowBookmarksLabel" Grid.Column="1" Text="Bookmarks" Style="{StaticResource ToggleRowLabel}" />
+                                        <ToggleSwitch x:Name="SidebarShowBookmarksToggle" Grid.Column="2" IsOn="True" OnContent="" OffContent="" Toggled="OnSidebarSectionToggled"/>
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource SpanBorderSubtleBrush}" Margin="48,0,0,0" />
+                                    <Grid Margin="48,0,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <FontIcon Grid.Column="0" Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource SpanAccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="SidebarShowRecycleBinLabel" Grid.Column="1" Text="Recycle Bin" Style="{StaticResource ToggleRowLabel}" />
                                         <ToggleSwitch x:Name="SidebarShowRecycleBinToggle" Grid.Column="2" IsOn="True" OnContent="" OffContent="" Toggled="OnSidebarSectionToggled"/>
@@ -1707,6 +1729,83 @@
                                     <ToggleSwitch x:Name="FavoritesTreeToggle" Grid.Column="2" VerticalAlignment="Center" IsOn="False" OnContent="" OffContent="" />
                                 </Grid>
                             </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- ===== Connections & Migration Section ===== -->
+                    <ScrollViewer x:Name="ConnectionsSection" Visibility="Collapsed">
+                        <StackPanel Padding="20" Spacing="0">
+                            <TextBlock x:Name="ConnectionsTitle" Text="连接与迁移" Style="{StaticResource SettingsSectionTitle}" />
+                            <TextBlock x:Name="ConnectionsDesc" FontSize="12"
+                                       Foreground="{ThemeResource SpanTextSecondaryBrush}"
+                                       TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE896;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ImportConnectionsLabel" Text="导入连接" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="ImportConnectionsDesc" Text="从 Xftp、MobaXterm、FileZilla 等导入" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <Button x:Name="ImportConnectionsButton" Grid.Column="2"
+                                            Click="OnImportConnectionsClick"
+                                            VerticalAlignment="Center" MinWidth="90"
+                                            helpers:CursorHelper.IsHandCursor="True"/>
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE898;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ExportConnectionsLabel" Text="导出连接" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="ExportConnectionsDesc" Text="选择主机并导出为 SPAN、Xftp、FileZilla 等格式" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <Button x:Name="ExportConnectionsButton" Grid.Column="2"
+                                            Click="OnExportConnectionsClick"
+                                            VerticalAlignment="Center" MinWidth="90"
+                                            helpers:CursorHelper.IsHandCursor="True"/>
+                                </Grid>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE8F1;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="BookmarkManagerLabel" Text="书签管理器" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="BookmarkManagerDesc" Text="管理本地/远程路径书签与连接分组" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <Button x:Name="BookmarkManagerButton" Grid.Column="2"
+                                            Click="OnOpenBookmarkManagerClick"
+                                            VerticalAlignment="Center" MinWidth="90"
+                                            helpers:CursorHelper.IsHandCursor="True"/>
+                                </Grid>
+                            </Border>
+
+                            <TextBlock x:Name="ConnectionsSecurityNote" FontSize="11"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       TextWrapping="Wrap" Margin="0,8,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
 

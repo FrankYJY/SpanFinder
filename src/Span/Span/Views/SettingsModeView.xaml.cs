@@ -80,6 +80,7 @@ public sealed partial class SettingsModeView : UserControl
             AppearanceSection,
             BrowsingSection,
             SidebarSettingsSection,
+            ConnectionsSection,
             ToolsSection,
             ShortcutsSection,
             AdvancedSection,
@@ -89,7 +90,7 @@ public sealed partial class SettingsModeView : UserControl
         };
         _navItems = new Grid[]
         {
-            NavGeneral, NavAppearance, NavBrowsing, NavSidebar, NavTools, NavShortcuts,
+            NavGeneral, NavAppearance, NavBrowsing, NavSidebar, NavConnections, NavTools, NavShortcuts,
             NavAdvanced, NavAbout, NavOpenSource
         };
         _selectedNavItem = NavGeneral;
@@ -262,6 +263,7 @@ public sealed partial class SettingsModeView : UserControl
             SidebarShowCloudToggle.IsOn = _settings.SidebarShowCloud;
             SidebarShowNetworkToggle.IsOn = _settings.SidebarShowNetwork;
             SidebarShowRecycleBinToggle.IsOn = _settings.SidebarShowRecycleBin;
+            SidebarShowBookmarksToggle.IsOn = _settings.SidebarShowBookmarks;
 
             // Browsing
             ShowHiddenToggle.IsOn = _settings.ShowHiddenFiles;
@@ -612,6 +614,7 @@ public sealed partial class SettingsModeView : UserControl
             "Appearance" => AppearanceSection,
             "Browsing" => BrowsingSection,
             "Sidebar" => SidebarSettingsSection,
+            "Connections" => ConnectionsSection,
             "Tools" => ToolsSection,
             "Shortcuts" => ShortcutsSection,
             "Advanced" => AdvancedSection,
@@ -824,6 +827,22 @@ public sealed partial class SettingsModeView : UserControl
             SidebarShowCloudLabel.Text = _loc.Get("Settings_Cloud") ?? "Cloud";
             SidebarShowNetworkLabel.Text = _loc.Get("Settings_Network") ?? "Network";
             SidebarShowRecycleBinLabel.Text = _loc.Get("Settings_RecycleBin") ?? "Recycle Bin";
+            SidebarShowBookmarksLabel.Text = _loc.Get("Bookmarks") ?? "Bookmarks";
+
+            // Connections & Migration
+            NavConnectionsText.Text = _loc.Get("Settings_ConnectionsNav") ?? "Connections & Migration";
+            ConnectionsTitle.Text = _loc.Get("Settings_ConnectionsTitle") ?? "Connections & Migration";
+            ConnectionsDesc.Text = _loc.Get("Settings_ConnectionsDesc") ?? "Import and export remote connections from other clients, and manage location bookmarks.";
+            ImportConnectionsLabel.Text = _loc.Get("Settings_ImportConnections") ?? "Import connections";
+            ImportConnectionsDesc.Text = _loc.Get("Settings_ImportConnectionsDesc") ?? "From Xftp, MobaXterm, FileZilla, WinSCP, PuTTY, SecureCRT, CSV...";
+            ExportConnectionsLabel.Text = _loc.Get("Settings_ExportConnections") ?? "Export connections";
+            ExportConnectionsDesc.Text = _loc.Get("Settings_ExportConnectionsDesc") ?? "Select hosts and export to SPAN, Xftp, FileZilla, MobaXterm, WinSCP, CSV...";
+            BookmarkManagerLabel.Text = _loc.Get("Bookmark_Manager") ?? "Bookmark Manager";
+            BookmarkManagerDesc.Text = _loc.Get("Settings_BookmarkManagerDesc") ?? "Manage host-scoped local/remote path pairs and connection groups.";
+            ImportConnectionsButton.Content = _loc.Get("Import") ?? "Import";
+            ExportConnectionsButton.Content = _loc.Get("Export") ?? "Export";
+            BookmarkManagerButton.Content = _loc.Get("Open") ?? "Open";
+            ConnectionsSecurityNote.Text = _loc.Get("Settings_ConnectionsSecurityNote") ?? "Passwords from other clients are usually encrypted per machine and are not imported. Use the batch password/key action after import.";
 
             // Tools
             ToolsTitle.Text = _loc.Get("Settings_Tools");
@@ -2063,12 +2082,76 @@ public sealed partial class SettingsModeView : UserControl
         _settings.SidebarShowCloud = SidebarShowCloudToggle.IsOn;
         _settings.SidebarShowNetwork = SidebarShowNetworkToggle.IsOn;
         _settings.SidebarShowRecycleBin = SidebarShowRecycleBinToggle.IsOn;
+        _settings.SidebarShowBookmarks = SidebarShowBookmarksToggle.IsOn;
 
         // 모든 열린 창에 즉시 적용
         foreach (var w in ((App)App.Current).GetRegisteredWindows())
         {
             if (w is MainWindow mw)
                 mw.ApplySidebarSectionVisibility();
+        }
+    }
+
+    private async void OnImportConnectionsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var conns = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+            var dialog = new Dialogs.ConnectionMigrationDialog(conns, exportMode: false)
+            {
+                XamlRoot = this.XamlRoot
+            };
+            await dialog.ShowAsync();
+            if (dialog.Completed && !string.IsNullOrWhiteSpace(dialog.CompletionMessage))
+                ShowToastFromSettings(dialog.CompletionMessage!);
+        }
+        catch (Exception ex)
+        {
+            Helpers.DebugLogger.Log($"[Settings] Import connections failed: {ex.Message}");
+            ShowToastFromSettings(ex.Message);
+        }
+    }
+
+    private async void OnExportConnectionsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var conns = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+            var dialog = new Dialogs.ConnectionMigrationDialog(conns, exportMode: true)
+            {
+                XamlRoot = this.XamlRoot
+            };
+            await dialog.ShowAsync();
+            if (dialog.Completed && !string.IsNullOrWhiteSpace(dialog.CompletionMessage))
+                ShowToastFromSettings(dialog.CompletionMessage!);
+        }
+        catch (Exception ex)
+        {
+            Helpers.DebugLogger.Log($"[Settings] Export connections failed: {ex.Message}");
+            ShowToastFromSettings(ex.Message);
+        }
+    }
+
+    private async void OnOpenBookmarkManagerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var conns = App.Current.Services.GetRequiredService<ConnectionManagerService>();
+            var dialog = new Dialogs.BookmarkManagerDialog(conns);
+
+            var mainWindow = ((App)App.Current).GetRegisteredWindows()
+                .OfType<MainWindow>()
+                .FirstOrDefault();
+            if (mainWindow != null)
+                dialog.OpenRequested += bookmark => _ = mainWindow.OpenBookmarkAsync(bookmark);
+
+            dialog.Activate();
+            await dialog.ClosedTask;
+        }
+        catch (Exception ex)
+        {
+            Helpers.DebugLogger.Log($"[Settings] Bookmark manager failed: {ex.Message}");
+            ShowToastFromSettings(ex.Message);
         }
     }
 

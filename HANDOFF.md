@@ -1,6 +1,6 @@
 # SPAN Finder Remote Workflow — Handoff
 
-Snapshot date: **2026-11-28** (remote workflow); latest changes **2026-12-10**
+Snapshot date: **2026-11-28** (remote workflow); latest changes **2026-12-11**
 Repo: `D:\y00862722\SpanFinder`
 Branch: `main`
 Fork: `https://github.com/FrankYJY/SpanFinder.git`
@@ -60,6 +60,75 @@ untracked remote-workflow files are present.
 - Verified on this machine: app build 0 errors; 971 tests passed, 12 skipped;
   unpackaged smoke test confirmed sidebar collapse/expand, persistence, and the
   localized support notice.
+
+## Connection migration & bookmarks (2026-12-11)
+
+### Data model and persistence
+- `Models/ConnectionGroup.cs`: hierarchical connection folders.
+- `Models/LocationBookmark.cs`: host-scoped local/remote path pairs, tags,
+  ordering, sync-browsing flag and open mode. `ConnectionId == null` means a
+  global bookmark; `RemotePath` is stored as a full URI.
+- `ConnectionInfo` gains `GroupId`, `Tags`, `Notes`, `DefaultLocalPath`,
+  `DefaultRemotePath`, `SortOrder` (backward compatible JSON).
+- `ConnectionManagerService` now loads/saves:
+  - `%LOCALAPPDATA%\Span\connections.json`
+  - `connection-groups.json`
+  - `bookmarks.json`
+  - `credentials.dat` (DPAPI, unchanged)
+  All use atomic temp-file writes; groups/bookmarks also get `.bak` recovery.
+  Removing a connection removes its bookmarks.
+
+### Import/export
+- `Services/ConnectionTransfer/` implements `IConnectionFormatAdapter` and
+  `ConnectionTransferService` (selection, conflict policy, group-path mapping,
+  bookmark remapping, credential override).
+- Adapters:
+  - **SPAN `.spanx`**: ZIP package; optional AES-256-GCM/PBKDF2-encrypted
+    payload; includes selected connections, groups paths, bookmarks, optional
+    passwords.
+  - **Xftp**: import `.xts` (ZIP), `.xfp`, or a Sessions folder; export a
+    selected `.xts` of `.xfp` files. Xftp passwords are not extracted.
+  - **MobaXterm** `.mxtsessions` / INI; passwords omitted on export.
+  - **FileZilla** Site Manager XML (Base64 passwords supported).
+  - **WinSCP** INI; passwords not imported/exported.
+  - **PuTTY** `.reg`; OpenSSH `config`.
+  - **CSV** generic import/export with optional password column.
+  - **SecureCRT / mRemoteNG**: best-effort XML import only (their proprietary
+    export schemas are not reproduced).
+- Passwords from other clients are usually machine-bound or encrypted and are
+  reported as warnings, not silently dropped. The import dialog offers a
+  "apply password to all" batch field. Native packages can carry encrypted
+  passwords; they are re-encrypted with DPAPI on import.
+
+### UI
+- Settings → **Connections & Migration**: import, export, and bookmark-manager
+  entry points.
+- **Bookmark Manager** is a separate `Window`, not a ContentDialog, so it can
+  host the edit dialog. Filter by connection, search, multi-select, edit/delete,
+  open; groups appear as `Group / Connection` labels.
+- Main toolbar adds two context buttons when a remote connection is active:
+  - host bookmark manager (opens the manager filtered to that connection);
+  - bookmark/unbookmark the current folder (pairs with the opposite pane's
+    local folder when available).
+- Sidebar adds a collapsible Bookmarks section and a "Manage bookmarks" button;
+  controlled by `SidebarShowBookmarks`.
+
+### Tests / verification
+- `Span.Tests/Services/ConnectionTransferAdapterTests.cs` covers 8 adapter
+  round-trips (Xftp, MobaXterm, FileZilla, WinSCP, CSV, SPAN encrypted package,
+  PuTTY). Total suite: 979 passed, 12 skipped.
+- Unpackaged smoke test: seeded demo connection/bookmarks; verified the sidebar
+  section, Bookmark Manager window, nested edit dialog, Settings Connections
+  section, import dialog, and export dialog.
+
+### Known limitations
+- Xftp bookmark INI keys are not officially documented; the importer uses a
+  tolerant `Bookmark*` section heuristic. Validate with a real `.xfp` sample.
+- Xftp/MobaXterm export templates are round-trip-tested against our own parsers,
+  not against the real applications. Check with a disposable profile.
+- SecureCRT and mRemoteNG export are not supported (import only).
+- Connection groups are created by import/export and displayed, but there is no
+  standalone group-management UI yet.
 
 ## What is implemented
 

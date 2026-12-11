@@ -28,6 +28,8 @@ namespace Span.Services
         private const string ConnectionsFileName = "connections.json";
         private const string ConnectionsBackupFileName = "connections.json.bak";
         private const string ConnectionsTempFileName = "connections.json.tmp";
+        private const string GroupsFileName = "connection-groups.json";
+        private const string BookmarksFileName = "bookmarks.json";
         private const string CredentialsFileName = "credentials.dat";
 
         private readonly string _storagePath;
@@ -35,6 +37,8 @@ namespace Span.Services
         private bool _isDirty;
 
         public ObservableCollection<ConnectionInfo> SavedConnections { get; } = new();
+        public ObservableCollection<ConnectionGroup> Groups { get; } = new();
+        public ObservableCollection<LocationBookmark> Bookmarks { get; } = new();
 
         public ConnectionManagerService()
         {
@@ -83,14 +87,63 @@ namespace Span.Services
                     DebugLogger.Log("[ConnectionManager] No connections file found, starting empty");
                 else
                     DebugLogger.Log("[ConnectionManager] WARNING: Both main and backup files corrupted, starting empty");
-                return;
+                connections = new List<ConnectionInfo>();
             }
 
             SavedConnections.Clear();
             foreach (var conn in connections)
                 SavedConnections.Add(conn);
 
-            DebugLogger.Log($"[ConnectionManager] Loaded {SavedConnections.Count} connections from {filePath}");
+            // 그룹/북마크는 별도 파일이다. 없거나 손상되면 빈 목록으로 시작한다.
+            var groups = await TryLoadListWithBackupAsync<ConnectionGroup>(
+                Path.Combine(_storagePath, GroupsFileName));
+            Groups.Clear();
+            foreach (var group in groups ?? new List<ConnectionGroup>())
+                Groups.Add(group);
+
+            var bookmarks = await TryLoadListWithBackupAsync<LocationBookmark>(
+                Path.Combine(_storagePath, BookmarksFileName));
+            Bookmarks.Clear();
+            foreach (var bookmark in bookmarks ?? new List<LocationBookmark>())
+                Bookmarks.Add(bookmark);
+
+            DebugLogger.Log(
+                $"[ConnectionManager] Loaded {SavedConnections.Count} connections, " +
+                $"{Groups.Count} groups, {Bookmarks.Count} bookmarks from {filePath}");
+        }
+
+        private static async Task<List<T>?> TryLoadListWithBackupAsync<T>(string path)
+        {
+            var result = await TryLoadListAsync<T>(path);
+            if (result != null) return result;
+
+            var backup = path + ".bak";
+            if (!File.Exists(backup)) return null;
+
+            result = await TryLoadListAsync<T>(backup);
+            if (result != null)
+            {
+                try { File.Copy(backup, path, overwrite: true); }
+                catch { }
+            }
+            return result;
+        }
+
+        private static async Task<List<T>?> TryLoadListAsync<T>(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var json = await Task.Run(() => File.ReadAllText(path, Encoding.UTF8));
+                if (string.IsNullOrWhiteSpace(json)) return null;
+                return JsonSerializer.Deserialize<List<T>>(json, _jsonOptions);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(
+                    $"[ConnectionManager] Failed to load {Path.GetFileName(path)}: {ex.Message}");
+                return null;
+            }
         }
 
         /// <summary>
@@ -124,43 +177,64 @@ namespace Span.Services
             await _saveLock.WaitAsync();
             try
             {
-                var filePath = Path.Combine(_storagePath, ConnectionsFileName);
-                var tmpPath = Path.Combine(_storagePath, ConnectionsTempFileName);
-                var bakPath = Path.Combine(_storagePath, ConnectionsBackupFileName);
-
                 // 스냅샷을 lock 안에서 생성하여 race condition 방지
-                var snapshot = SavedConnections.ToList();
-                var json = JsonSerializer.Serialize(snapshot, _jsonOptions);
+                var connections = SavedConnections.ToList();
+                var groups = Groups.ToList();
+                var bookmarks = Bookmarks.ToList();
 
                 await Task.Run(() =>
                 {
-                    // Step 1: tmp 파일에 쓰기
-                    File.WriteAllText(tmpPath, json, Encoding.UTF8);
-
-                    // Step 2: 기존 파일을 .bak으로 백업
-                    if (File.Exists(filePath))
-                    {
-                        try { File.Copy(filePath, bakPath, overwrite: true); }
-                        catch { /* 백업 실패해도 저장은 계속 진행 */ }
-                    }
-
-                    // Step 3: tmp → 메인 파일로 원자적 이동
-                    File.Move(tmpPath, filePath, overwrite: true);
+                    WriteJsonAtomic(ConnectionsFileName, connections, keepBackup: true);
+                    WriteJsonAtomic(GroupsFileName, groups, keepBackup: true);
+                    WriteJsonAtomic(BookmarksFileName, bookmarks, keepBackup: true);
                 });
 
                 _isDirty = false;
-                DebugLogger.Log($"[ConnectionManager] Saved {snapshot.Count} connections (atomic write)");
+                DebugLogger.Log(
+                    $"[ConnectionManager] Saved {connections.Count} connections, " +
+                    $"{groups.Count} groups, {bookmarks.Count} bookmarks (atomic write)");
             }
             catch (Exception ex)
             {
-                DebugLogger.Log($"[ConnectionManager] ERROR saving connections: {ex.Message}");
-                // tmp 파일 정리
-                var tmpPath = Path.Combine(_storagePath, ConnectionsTempFileName);
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                DebugLogger.Log($"[ConnectionManager] ERROR saving connection catalog: {ex.Message}");
+                CleanupTempFiles();
             }
             finally
             {
                 _saveLock.Release();
+            }
+        }
+
+        private void WriteJsonAtomic<T>(string fileName, T value, bool keepBackup)
+        {
+            var filePath = Path.Combine(_storagePath, fileName);
+            var tmpPath = filePath + ".tmp";
+            var json = JsonSerializer.Serialize(value, _jsonOptions);
+
+            File.WriteAllText(tmpPath, json, Encoding.UTF8);
+
+            if (keepBackup && File.Exists(filePath))
+            {
+                try { File.Copy(filePath, filePath + ".bak", overwrite: true); }
+                catch { /* 백업 실패해도 저장은 계속 진행 */ }
+            }
+
+            File.Move(tmpPath, filePath, overwrite: true);
+        }
+
+        private void CleanupTempFiles()
+        {
+            foreach (var fileName in new[]
+            {
+                ConnectionsFileName, GroupsFileName, BookmarksFileName
+            })
+            {
+                try
+                {
+                    var tmp = Path.Combine(_storagePath, fileName + ".tmp");
+                    if (File.Exists(tmp)) File.Delete(tmp);
+                }
+                catch { }
             }
         }
 
@@ -183,27 +257,23 @@ namespace Span.Services
             if (!_saveLock.Wait(TimeSpan.FromSeconds(5))) return;
             try
             {
-                var filePath = Path.Combine(_storagePath, ConnectionsFileName);
-                var tmpPath = Path.Combine(_storagePath, ConnectionsTempFileName);
-                var bakPath = Path.Combine(_storagePath, ConnectionsBackupFileName);
+                var connections = SavedConnections.ToList();
+                var groups = Groups.ToList();
+                var bookmarks = Bookmarks.ToList();
 
-                var snapshot = SavedConnections.ToList();
-                var json = JsonSerializer.Serialize(snapshot, _jsonOptions);
-
-                File.WriteAllText(tmpPath, json, Encoding.UTF8);
-                if (File.Exists(filePath))
-                {
-                    try { File.Copy(filePath, bakPath, overwrite: true); } catch { }
-                }
-                File.Move(tmpPath, filePath, overwrite: true);
+                WriteJsonAtomic(ConnectionsFileName, connections, keepBackup: true);
+                WriteJsonAtomic(GroupsFileName, groups, keepBackup: true);
+                WriteJsonAtomic(BookmarksFileName, bookmarks, keepBackup: true);
 
                 _isDirty = false;
-                DebugLogger.Log($"[ConnectionManager] FlushSync: saved {snapshot.Count} connections");
+                DebugLogger.Log(
+                    $"[ConnectionManager] FlushSync: saved {connections.Count} connections, " +
+                    $"{groups.Count} groups, {bookmarks.Count} bookmarks");
             }
             catch (Exception ex)
             {
                 DebugLogger.Log($"[ConnectionManager] ERROR in FlushSync: {ex.Message}");
-                try { var tmp = Path.Combine(_storagePath, ConnectionsTempFileName); if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                CleanupTempFiles();
             }
             finally
             {
@@ -259,6 +329,11 @@ namespace Span.Services
             if (existing != null)
             {
                 SavedConnections.Remove(existing);
+
+                // 연결에 속한 북마크도 함께 정리한다.
+                foreach (var bookmark in Bookmarks.Where(b => b.ConnectionId == id).ToList())
+                    Bookmarks.Remove(bookmark);
+
                 _isDirty = true;
                 SaveConnectionsAsync().FireAndForget("SaveConnections");
 
@@ -266,6 +341,106 @@ namespace Span.Services
                 RemoveCredential(id);
             }
         }
+
+        // ── Groups ──────────────────────────────────────────────
+
+        public void AddGroup(ConnectionGroup group)
+        {
+            if (group == null || Groups.Any(g => g.Id == group.Id)) return;
+            Groups.Add(group);
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        public void UpdateGroup(ConnectionGroup updated)
+        {
+            if (updated == null) return;
+            var index = Groups.ToList().FindIndex(g => g.Id == updated.Id);
+            if (index < 0) return;
+            Groups[index] = updated;
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        public void RemoveGroup(string id)
+        {
+            var group = Groups.FirstOrDefault(g => g.Id == id);
+            if (group == null) return;
+
+            Groups.Remove(group);
+
+            // 하위 그룹/연결은 한 단계 위로 올린다.
+            foreach (var child in Groups.Where(g => g.ParentId == id))
+                child.ParentId = group.ParentId;
+
+            foreach (var conn in SavedConnections.Where(c => c.GroupId == id))
+                conn.GroupId = group.ParentId;
+
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        // ── Bookmarks ───────────────────────────────────────────
+
+        public void AddBookmark(LocationBookmark bookmark)
+        {
+            if (bookmark == null || Bookmarks.Any(b => b.Id == bookmark.Id)) return;
+            Bookmarks.Add(bookmark);
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        public void UpdateBookmark(LocationBookmark updated)
+        {
+            if (updated == null) return;
+            var index = Bookmarks.ToList().FindIndex(b => b.Id == updated.Id);
+            if (index < 0) return;
+            Bookmarks[index] = updated;
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        public void RemoveBookmark(string id)
+        {
+            var bookmark = Bookmarks.FirstOrDefault(b => b.Id == id);
+            if (bookmark == null) return;
+            Bookmarks.Remove(bookmark);
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        public void RemoveBookmarks(IEnumerable<string> ids)
+        {
+            var set = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+            foreach (var bookmark in Bookmarks.Where(b => set.Contains(b.Id)).ToList())
+                Bookmarks.Remove(bookmark);
+            _isDirty = true;
+            SaveConnectionsAsync().FireAndForget("SaveConnections");
+        }
+
+        /// <summary>선택한 연결의 저장된 자격 증명을 복호화하여 반환한다(내보내기 전용).</summary>
+        public Dictionary<string, string> ExportCredentials(IEnumerable<string> connectionIds)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var all = LoadAllCredentials();
+                foreach (var id in connectionIds)
+                {
+                    if (all.TryGetValue(id, out var secret) && !string.IsNullOrEmpty(secret))
+                        result[id] = secret;
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[ConnectionManager] Error exporting credentials: {ex.Message}");
+            }
+            return result;
+        }
+
+        /// <summary>가져온 연결에 자격 증명을 저장한다.</summary>
+        public void ImportCredential(string connectionId, string secret)
+            => SaveCredential(connectionId, secret);
 
         public void SaveCredential(string connectionId, string password)
         {
@@ -366,7 +541,10 @@ namespace Span.Services
 
                 DebugLogger.Log($"[ConnectionManager] Migration check: package={packagePath}, target={_storagePath}");
 
-                foreach (var fileName in new[] { ConnectionsFileName, CredentialsFileName })
+                foreach (var fileName in new[]
+                         {
+                             ConnectionsFileName, GroupsFileName, BookmarksFileName, CredentialsFileName
+                         })
                 {
                     var src = Path.Combine(packagePath, fileName);
                     var dst = Path.Combine(_storagePath, fileName);

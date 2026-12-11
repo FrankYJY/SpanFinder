@@ -90,6 +90,24 @@ namespace Span.Models
         /// </summary>
         public string? TrustedHostKeyFingerprint { get; set; }
 
+        /// <summary>연결이 속한 그룹(폴더) ID. null이면 최상위.</summary>
+        public string? GroupId { get; set; }
+
+        /// <summary>사용자 태그 목록.</summary>
+        public List<string> Tags { get; set; } = new();
+
+        /// <summary>사용자 메모.</summary>
+        public string? Notes { get; set; }
+
+        /// <summary>연결 시 기본으로 열 로컬 폴더.</summary>
+        public string? DefaultLocalPath { get; set; }
+
+        /// <summary>연결 시 기본으로 열 원격 폴더.</summary>
+        public string? DefaultRemotePath { get; set; }
+
+        /// <summary>세션 목록 정렬 순서(작을수록 위).</summary>
+        public int SortOrder { get; set; }
+
         /// <summary>
         /// 프로토콜별 기본 포트 번호를 반환한다. 기존 호출 호환을 위해 FTPS 단일 인자는 990을 유지한다.
         /// </summary>

@@ -469,6 +469,7 @@ namespace Span
             services.AddSingleton<Services.CloudSyncService>();
             services.AddSingleton<Services.NetworkBrowserService>();
             services.AddSingleton<Services.ConnectionManagerService>();
+            services.AddSingleton<Services.ConnectionTransfer.ConnectionTransferService>();
             services.AddSingleton<Services.GitStatusService>();
             // Issue #58: 폴더 컬러 태그 (desktop.ini 저장/조회 + 캐시)
             services.AddSingleton<Services.FolderTagService>();

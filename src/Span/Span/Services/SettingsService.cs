@@ -423,6 +423,7 @@ public class SettingsService : ISettingsService
     public bool SidebarShowCloud { get => Get("SidebarShowCloud", true); set => Set("SidebarShowCloud", value); }
     public bool SidebarShowNetwork { get => Get("SidebarShowNetwork", true); set => Set("SidebarShowNetwork", value); }
     public bool SidebarShowRecycleBin { get => Get("SidebarShowRecycleBin", true); set => Set("SidebarShowRecycleBin", value); }
+    public bool SidebarShowBookmarks { get => Get("SidebarShowBookmarks", true); set => Set("SidebarShowBookmarks", value); }
 
     // ── Sidebar layout ──
     public bool SidebarCollapsed { get => Get("SidebarCollapsed", false); set => Set("SidebarCollapsed", value); }

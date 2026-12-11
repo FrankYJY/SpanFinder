@@ -558,6 +558,8 @@ namespace Span
 
                 Helpers.DebugLogger.Log("[MainWindow] Split View disabled");
             }
+
+            UpdateBookmarkButtonsState();
         }
 
         private void SyncRightAddressBar()
@@ -579,7 +581,11 @@ namespace Span
                 if (e.PropertyName == nameof(ExplorerViewModel.CurrentPath) ||
                     e.PropertyName == nameof(ExplorerViewModel.PathSegments))
                 {
-                    DispatcherQueue.TryEnqueue(() => SyncRightAddressBar());
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        SyncRightAddressBar();
+                        UpdateBookmarkButtonsState();
+                    });
                 }
             };
             ViewModel.RightExplorer.PropertyChanged += _rightExplorerAddressBarHandler;

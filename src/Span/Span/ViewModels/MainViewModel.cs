@@ -31,6 +31,8 @@ namespace Span.ViewModels
         public ObservableCollection<FavoriteItem> Favorites { get; } = new();
         public ObservableCollection<FavoriteItem> RecentFolders { get; } = new();
         public ObservableCollection<Models.ConnectionInfo> SavedConnections { get; } = new();
+        public ObservableCollection<Models.LocationBookmark> Bookmarks { get; } = new();
+        public bool HasBookmarks => Bookmarks.Count > 0;
 
         /// <summary>
         /// 사이드바 "드라이브" 섹션에 표시할 통합 컬렉션 (로컬 + 네트워크 + 원격 연결)
@@ -187,6 +189,7 @@ namespace Span.ViewModels
         private Action<string, object?>? _settingChangedHandler;
         private System.ComponentModel.PropertyChangedEventHandler? _rightExplorerPropertyChangedHandler;
         private NotifyCollectionChangedEventHandler? _savedConnectionsCollectionChangedHandler;
+        private NotifyCollectionChangedEventHandler? _savedBookmarksCollectionChangedHandler;
         private Action<RemoteTransferBatch, OperationResult>? _transferBatchCompletedHandler;
         private Microsoft.UI.Dispatching.DispatcherQueue? _transferDispatcher;
         private Task _savedConnectionsLoadTask = Task.CompletedTask;
@@ -879,6 +882,17 @@ namespace Span.ViewModels
                     _savedConnectionsCollectionChangedHandler = null;
                 }
 
+                if (_savedBookmarksCollectionChangedHandler != null)
+                {
+                    try
+                    {
+                        var connectionService = App.Current.Services.GetRequiredService<Services.ConnectionManagerService>();
+                        connectionService.Bookmarks.CollectionChanged -= _savedBookmarksCollectionChangedHandler;
+                    }
+                    catch (Exception ex) { Helpers.DebugLogger.Log($"[MainViewModel] Cleanup: BookmarksChanged unsubscribe failed: {ex.Message}"); }
+                    _savedBookmarksCollectionChangedHandler = null;
+                }
+
                 if (_transferBatchCompletedHandler != null)
                 {
                     try
@@ -1271,6 +1285,10 @@ namespace Span.ViewModels
                 foreach (var conn in connectionService.SavedConnections)
                     SavedConnections.Add(conn);
 
+                Bookmarks.Clear();
+                foreach (var bookmark in connectionService.Bookmarks)
+                    Bookmarks.Add(bookmark);
+
                 RebuildAllDrives();
 
                 // Sync changes from service
@@ -1282,6 +1300,16 @@ namespace Span.ViewModels
                     RebuildAllDrives();
                 };
                 connectionService.SavedConnections.CollectionChanged += _savedConnectionsCollectionChangedHandler;
+
+                _savedBookmarksCollectionChangedHandler = (s, e) =>
+                {
+                    Bookmarks.Clear();
+                    foreach (var b in connectionService.Bookmarks)
+                        Bookmarks.Add(b);
+                    OnPropertyChanged(nameof(HasBookmarks));
+                };
+                connectionService.Bookmarks.CollectionChanged += _savedBookmarksCollectionChangedHandler;
+                OnPropertyChanged(nameof(HasBookmarks));
 
                 Helpers.DebugLogger.Log($"[MainViewModel] {SavedConnections.Count}개의 저장된 연결 로드");
             }
