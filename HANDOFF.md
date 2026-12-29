@@ -1,6 +1,6 @@
 # SPAN Finder Remote Workflow — Handoff
 
-Snapshot date: **2026-11-28** (remote workflow); latest changes **2026-12-11**
+Snapshot date: **2026-11-28** (remote workflow); latest changes **2026-12-29**
 Repo: `D:\y00862722\SpanFinder`
 Branch: `main`
 Fork: `https://github.com/FrankYJY/SpanFinder.git`
@@ -8,7 +8,7 @@ Fork: `https://github.com/FrankYJY/SpanFinder.git`
 ## Read this first
 
 The base remote-workflow snapshot was committed and pushed to the fork's
-`origin/main` (base commit `79cc75a`; latest feature commit `e1c5c63`). On the
+`origin/main` (base commit `79cc75a`; latest feature commit `b6315c5`, 2026-12-29). On the
 target machine use GitHub as the source of truth:
 
 ```powershell
@@ -166,6 +166,39 @@ The Miller view now has an explicit per-pane **RootPath**:
   root fall back to the drive/connection default.
 - Regression tests: `MillerRootHelperTests` (containment/parent/normalization)
   and a `TabStateDto` root JSON round-trip.
+
+### Address-bar remote URLs & toolbar fixes (2026-12-29, commit `b6315c5`)
+- **Typing `sftp://`, `ftp://`, `ftps://` in the address bar no longer falls
+  through to Windows ShellExecute** (which showed "Get an app to open this
+  sftp link / Microsoft Store"). `MainWindow.NavigationManager` now routes
+  remote URLs to `NavigateToRemoteAddressAsync`:
+  - reuses an active router connection for the URL prefix;
+  - otherwise finds a matching saved connection (host/port/protocol/user or
+    exact URI prefix), silently auto-connects with the stored credential, or
+    falls back to the normal password/trust prompt;
+  - otherwise opens the connection dialog **prefilled as a new connection**
+    (`ShowConnectionDialog(prefilled, prefilledNew: true)`), not in edit mode;
+  - invalid `sftp://`-style URLs show a localized toast
+    (`AddressBar_InvalidRemoteUrl`); non-remote schemes like `https://` keep the
+    previous shell-delegation behavior.
+- **Sequential remote column loading**: `NavigateToRemoteHierarchyAsync` loads
+  columns one at a time. Loading several FTP columns concurrently on one client
+  produced `No connection to the server exists` / NullReference errors when a
+  deep URL was opened in-app.
+- **Address-bar focus fix**: after entering edit mode from a click or Ctrl+L,
+  focus could remain on the file list, so Ctrl+A/Ctrl+V/Enter went to file
+  operations instead of the address text box. `AddressBarControl` now uses
+  `FocusManager.TryFocusAsync` plus a layout-delay retry.
+- **Toolbar responsiveness**: at 150% DPI / 1440px (≈960 DIP) the new root and
+  bookmark toolbar buttons squeezed the address bar to ~55 DIP. The root chip
+  text hides below 1200 DIP and the search box narrows below 1050 DIP, keeping
+  the address bar usable (~180+ DIP).
+- Verified on a local mini FTP server: new URL opens prefilled dialog and
+  connects; saved URL from Home auto-connects with stored credential and loads
+  two columns; already-connected URL reuses the connection and loads three
+  columns without reconnecting; malformed `sftp://` shows toast; `sftp://` URL
+  opens prefilled SFTP dialog with the exact path. Full suite: 987 passed, 12
+  skipped, 0 failed.
 
 ## What is implemented
 
