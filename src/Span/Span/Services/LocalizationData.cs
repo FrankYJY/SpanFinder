@@ -727,6 +727,7 @@
             ("Toast_SocketError", "Connection refused or host unreachable", "연결이 거부되었거나 호스트에 연결할 수 없습니다", "接続が拒否されたか、ホストに到達できません", "连接被拒绝或主机不可达", "連線被拒絕或主機無法連線", "Verbindung abgelehnt oder Host nicht erreichbar", "Conexión rechazada o host inaccesible", "Connexion refusée ou hôte injoignable", "Conexão recusada ou host inacessível"),
             ("Toast_TimeoutError", "Connection timed out", "연결 시간이 초과되었습니다", "接続がタイムアウトしました", "连接超时", "連線逾時", "Zeitüberschreitung der Verbindung", "Tiempo de conexión agotado", "Délai de connexion dépassé", "Tempo limite de conexão esgotado"),
             ("Toast_ConnectionError", "Connection error: {0}", "연결 오류: {0}", "接続エラー: {0}", "连接错误: {0}", "連線錯誤: {0}", "Verbindungsfehler: {0}", "Error de conexión: {0}", "Erreur de connexion : {0}", "Erro de conexão: {0}"),
+            ("AddressBar_InvalidRemoteUrl", "Invalid remote address: {0}", "잘못된 원격 주소: {0}", "無効なリモートアドレス: {0}", "无效的远程地址: {0}", "無效的遠端位址: {0}", "Ungültige Remote-Adresse: {0}", "Dirección remota no válida: {0}", "Adresse distante non valide : {0}", "Endereço remoto inválido: {0}"),
 
             // ── Toast — File operations / Undo / Redo / Keyboard ────────────
             ("Toast_Undone", "Undone: {0}", "실행 취소: {0}", "元に戻しました: {0}", "已撤消: {0}", "已復原: {0}", "Rückgängig: {0}", "Deshecho: {0}", "Annulé : {0}", "Desfeito: {0}"),

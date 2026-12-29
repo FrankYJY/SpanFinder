@@ -188,27 +188,66 @@ namespace Span.Controls
             // 한 프레임 대기. UpdateLayout()은 AccessViolation 위험이 있어 사용하지 않음.
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
             {
-                var textBox = FindDescendant<TextBox>(AutoSuggest);
-                if (textBox != null)
+                if (!_isEditMode) return;
+                FocusEditTextBox();
+
+                // collapse→visible 직후 첫 Focus는 레이아웃 전이라 실패하는 경우가 있다.
+                // 레이아웃이 끝난 Low 우선순위에서 한 번 더 확실히 포커스를 잡는다.
+                // (주소바를 처음 클릭하거나 Ctrl+L을 누르면 포커스가 목록에 남아
+                //  입력한 문자가 주소가 아닌 단축키로 처리되던 문제)
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
-                    textBox.Focus(FocusState.Programmatic);
-                    textBox.SelectAll();
-                }
-                else
-                {
-                    // TextBox가 아직 생성 안 된 경우: Focus로 트리 생성 촉진 후 재시도
-                    AutoSuggest.Focus(FocusState.Programmatic);
-                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                    {
-                        var tb = FindDescendant<TextBox>(AutoSuggest);
-                        if (tb != null)
-                        {
-                            tb.Focus(FocusState.Programmatic);
-                            tb.SelectAll();
-                        }
-                    });
-                }
+                    if (_isEditMode) FocusEditTextBox();
+                });
             });
+        }
+
+        private void FocusEditTextBox()
+        {
+            var textBox = FindDescendant<TextBox>(AutoSuggest);
+            if (textBox != null)
+            {
+                textBox.Focus(FocusState.Programmatic);
+                textBox.SelectAll();
+            }
+            else
+            {
+                AutoSuggest.Focus(FocusState.Programmatic);
+            }
+
+            // Focus()는 collapse→visible 직후 레이아웃 전이면 조용히 실패한다.
+            // TryFocusAsync는 요소가 로드/레이아웃될 때까지 기다린 뒤 포커스를 설정한다.
+            _ = FocusEditTextBoxAsync();
+        }
+
+        private async System.Threading.Tasks.Task FocusEditTextBoxAsync()
+        {
+            try
+            {
+                var textBox = FindDescendant<TextBox>(AutoSuggest);
+                Control target = textBox != null ? textBox : AutoSuggest;
+                var state = await FocusManager.TryFocusAsync(target, FocusState.Programmatic);
+                if (!_isEditMode) return;
+
+                textBox = FindDescendant<TextBox>(AutoSuggest);
+                if (textBox != null && textBox.FocusState == FocusState.Unfocused)
+                {
+                    await FocusManager.TryFocusAsync(AutoSuggest, FocusState.Keyboard);
+                    textBox = FindDescendant<TextBox>(AutoSuggest);
+                    if (textBox != null && textBox.FocusState == FocusState.Unfocused)
+                        textBox.Focus(FocusState.Keyboard);
+                }
+
+                if (textBox != null && textBox.FocusState != FocusState.Unfocused)
+                    textBox.SelectAll();
+
+                Helpers.DebugLogger.Log(
+                    $"[AddressBar] FocusEditTextBox state={state} tb={(textBox?.FocusState.ToString() ?? "null")} auto={AutoSuggest.FocusState}");
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLogger.Log($"[AddressBar] FocusEditTextBox error: {ex.Message}");
+            }
         }
 
         private void ShowBreadcrumbMode()

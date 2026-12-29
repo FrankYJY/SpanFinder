@@ -508,6 +508,7 @@ namespace Span.Services
                 ["Toast_SocketError"] = "Połączenie odrzucone lub host jest nieosiągalny",
                 ["Toast_TimeoutError"] = "Upłynął limit czasu połączenia",
                 ["Toast_ConnectionError"] = "Błąd połączenia: {0}",
+                ["AddressBar_InvalidRemoteUrl"] = "Nieprawidłowy adres zdalny: {0}",
                 ["Toast_Undone"] = "Cofnięto: {0}",
                 ["Toast_UndoFailed"] = "Nie udało się cofnąć",
                 ["Toast_Redone"] = "Ponowiono: {0}",

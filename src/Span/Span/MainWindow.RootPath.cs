@@ -8,6 +8,30 @@ namespace Span;
 
 public sealed partial class MainWindow
 {
+    /// <summary>
+    /// 창 폭이 좁을 때 툴바의 보조 요소를 압축해 주소 표시줄에 최소한의 입력 폭을 보장한다.
+    /// 150% DPI의 1440px 창(≈960 DIP)에서도 주소바가 180 DIP 이상 유지되도록 한다.
+    /// </summary>
+    private void UpdateUnifiedBarResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
+
+        bool compact = width < 1200;
+        bool narrow = width < 1050;
+
+        if (RootPathButtonText != null)
+        {
+            RootPathButtonText.Visibility = compact
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        if (SearchBox != null)
+        {
+            SearchBox.Width = narrow ? 110 : compact ? 150 : 220;
+        }
+    }
+
     internal void UpdateRootPathButtonState()
     {
         try

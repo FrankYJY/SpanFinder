@@ -1102,7 +1102,13 @@ namespace Span.ViewModels
                 CurrentPath = uriPath;
                 SelectedFile = null;
 
-                await Task.WhenAll(columnVms.Select(vm => vm.EnsureChildrenLoadedAsync()));
+                // 원격 프로바이더(FTP/SFTP)는 단일 연결 위에서 명령을 주고받으므로
+                // 여러 컬럼을 동시에 조회하면 같은 클라이언트에서 응답이 꼬인다
+                // ("No connection to the server exists" / NullReference).
+                // 깊은 경로를 주소창에 직접 입력해 여러 컬럼이 생길 때도
+                // 안정적으로 열리도록 순서대로 로드한다.
+                foreach (var columnVm in columnVms)
+                    await columnVm.EnsureChildrenLoadedAsync();
 
                 for (int i = 0; i < columnVms.Count - 1; i++)
                 {

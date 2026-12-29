@@ -1,8 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Span.Models;
+using Span.Services;
 using Span.ViewModels;
 using System;
 using System.Collections.Generic;
@@ -1011,6 +1013,16 @@ namespace Span
                 return;
             }
 
+            // sftp://, ftp://, ftps:// 주소 직접 입력 지원.
+            // 예전에는 아래 로컬 경로 검사를 모두 실패해 ShellExecute로 넘어가
+            // Windows의 "이 sftp 링크를 열 앱 선택" 대화상자가 떴다.
+            // (http/https 등 다른 스킴은 기존처럼 셸 위임을 유지한다.)
+            if (StartsWithRemoteScheme(path))
+            {
+                await NavigateToRemoteAddressAsync(path, explorer);
+                return;
+            }
+
             // Issue #67: UNC 경로에서 Directory.Exists는 도달 불가 호스트에 30초 이상
             // 매달린다. 여기는 UI 스레드라 그대로 두면 주소창 입력만으로 앱이 멈춘다.
             // ExplorerViewModel.NavigateToPath가 같은 이유로 이미 Task.Run을 쓴다.
@@ -1037,13 +1049,8 @@ namespace Span
 
             if (dirExists)
             {
-                // 주소바 입력은 해당 폴더를 루트로 열기 (shell: / 로컬라이즈 이름과 동일 패턴)
-                var dirFolder = new Models.FolderItem
-                {
-                    Name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/')) ?? path,
-                    Path = path
-                };
-                _ = explorer.NavigateTo(dirFolder);
+                // 주소바 직접 경로 입력은 NavigateToPath를 사용해 RootPath 규칙을 따른다.
+                await explorer.NavigateToPath(path);
             }
             else if (System.IO.File.Exists(path))
             {
@@ -1095,6 +1102,177 @@ namespace Span
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// 주소 표시줄에 입력한 sftp://, ftp://, ftps:// 주소를 현재(또는 대상) 창에서
+        /// 직접 탐색한다. 연결이 없으면 저장된 연결을 자동 연결하고, 저장된 연결도
+        /// 없으면 주소 정보를 미리 채운 연결 다이얼로그를 띄운다.
+        /// 절대 ShellExecute로 넘기지 않는다 — Windows의 "이 링크를 열 앱" 대화상자가 뜬다.
+        /// </summary>
+        private async Task NavigateToRemoteAddressAsync(string rawUri, ExplorerViewModel explorer)
+        {
+            var text = rawUri.Trim();
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+                string.IsNullOrEmpty(uri.Host) ||
+                !IsSupportedRemoteScheme(uri.Scheme))
+            {
+                ViewModel.ShowToast(
+                    string.Format(
+                        _loc.Get("AddressBar_InvalidRemoteUrl") ?? "Invalid remote address: {0}",
+                        text),
+                    isError: true);
+                return;
+            }
+
+            if (ViewModel.IsSplitViewEnabled)
+            {
+                ViewModel.ActivePane = ReferenceEquals(explorer, ViewModel.RightExplorer)
+                    ? ActivePane.Right
+                    : ActivePane.Left;
+            }
+
+            // 시작 직후 저장된 연결 목록 로드가 끝나기 전에 주소를 입력해도
+            // 기존 연결을 찾아 자동 연결할 수 있게 한다.
+            await ViewModel.EnsureSavedConnectionsLoadedAsync();
+
+            var router = App.Current.Services.GetRequiredService<FileSystemRouter>();
+            string navigateUri = text;
+
+            if (router.GetConnectionForPath(navigateUri) == null)
+            {
+                var existing = FindSavedConnectionForAddress(uri);
+                if (existing != null)
+                {
+                    string normalized = BuildRemoteUriWithPath(existing, uri);
+                    if (router.GetConnectionForPath(normalized) == null)
+                    {
+                        if (!await TryAutoConnectSavedRemoteAsync(normalized))
+                            await HandleRemoteConnectionTapped(existing.Id);
+                    }
+
+                    if (router.GetConnectionForPath(normalized) == null)
+                        return;
+
+                    navigateUri = normalized;
+                }
+                else
+                {
+                    var prefilled = BuildConnectionInfoFromAddress(uri);
+                    var (result, connInfo, password, saveChecked, provider) = await ShowConnectionDialog(prefilled, prefilledNew: true);
+                    if (result != ContentDialogResult.Primary ||
+                        connInfo == null || provider == null)
+                        return;
+
+                    await OnConnectionSuccess(connInfo, password, saveChecked, provider);
+                    if (connInfo != null)
+                        navigateUri = BuildRemoteUriWithPath(connInfo, uri);
+
+                    if (router.GetConnectionForPath(navigateUri) == null)
+                    {
+                        ViewModel.ShowToast(
+                            _loc.Get("Toast_ConnectionNotFound") ?? "Connection not found.");
+                        return;
+                    }
+                }
+            }
+
+            if (ViewModel.CurrentViewMode == ViewMode.Home ||
+                ViewModel.CurrentViewMode == ViewMode.RecycleBin)
+            {
+                ViewModel.SwitchViewMode(ViewMode.MillerColumns);
+                UpdateViewModeVisibility();
+            }
+
+            await explorer.NavigateToPath(navigateUri);
+            UpdateBookmarkButtonsState();
+            UpdateRootPathButtonState();
+        }
+
+        private static bool StartsWithRemoteScheme(string path)
+            => path.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith("ftp://", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith("ftps://", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsSupportedRemoteScheme(string scheme)
+            => scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("ftp", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("ftps", StringComparison.OrdinalIgnoreCase);
+
+        private static RemoteProtocol? ProtocolFromScheme(string scheme) => scheme.ToLowerInvariant() switch
+        {
+            "sftp" => RemoteProtocol.SFTP,
+            "ftp" => RemoteProtocol.FTP,
+            "ftps" => RemoteProtocol.FTPS,
+            _ => null
+        };
+
+        private static int DefaultPortFor(RemoteProtocol protocol, int port)
+            => port > 0
+                ? port
+                : protocol == RemoteProtocol.SFTP ? 22 : 21;
+
+        private static string RemoteUserName(Uri uri)
+        {
+            if (string.IsNullOrEmpty(uri.UserInfo)) return string.Empty;
+            var user = Uri.UnescapeDataString(uri.UserInfo);
+            int colon = user.IndexOf(':');
+            return colon >= 0 ? user[..colon] : user;
+        }
+
+        private static string RemotePathFromUri(Uri uri)
+            => string.IsNullOrEmpty(uri.AbsolutePath)
+                ? "/"
+                : Uri.UnescapeDataString(uri.AbsolutePath);
+
+        private Models.ConnectionInfo? FindSavedConnectionForAddress(Uri uri)
+        {
+            var protocol = ProtocolFromScheme(uri.Scheme);
+            if (protocol == null) return null;
+
+            var prefix = FileSystemRouter.GetUriPrefix(uri.OriginalString);
+            var exact = ViewModel.SavedConnections.FirstOrDefault(c =>
+                c.Protocol != RemoteProtocol.SMB &&
+                string.Equals(
+                    FileSystemRouter.GetUriPrefix(c.ToUri()),
+                    prefix,
+                    StringComparison.OrdinalIgnoreCase));
+            if (exact != null) return exact;
+
+            int port = DefaultPortFor(protocol.Value, uri.Port);
+            string typedUser = RemoteUserName(uri);
+            return ViewModel.SavedConnections.FirstOrDefault(c =>
+                c.Protocol == protocol &&
+                string.Equals(c.Host, uri.Host, StringComparison.OrdinalIgnoreCase) &&
+                c.Port == port &&
+                (string.IsNullOrEmpty(typedUser) ||
+                 string.Equals(c.Username, typedUser, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        private static Models.ConnectionInfo BuildConnectionInfoFromAddress(Uri uri)
+        {
+            var protocol = ProtocolFromScheme(uri.Scheme) ?? RemoteProtocol.SFTP;
+            int port = DefaultPortFor(protocol, uri.Port);
+            return new Models.ConnectionInfo
+            {
+                DisplayName = uri.Host,
+                Protocol = protocol,
+                Host = uri.Host,
+                Port = port,
+                Username = RemoteUserName(uri),
+                RemotePath = RemotePathFromUri(uri),
+                FtpsMode = protocol == RemoteProtocol.FTPS && port == 990
+                    ? FtpsEncryptionMode.Implicit
+                    : FtpsEncryptionMode.Explicit
+            };
+        }
+
+        private static string BuildRemoteUriWithPath(Models.ConnectionInfo conn, Uri uri)
+        {
+            var prefix = FileSystemRouter.GetUriPrefix(conn.ToUri());
+            var remotePath = RemotePathFromUri(uri);
+            if (!remotePath.StartsWith('/')) remotePath = "/" + remotePath;
+            return prefix + remotePath;
         }
 
         /// <summary>

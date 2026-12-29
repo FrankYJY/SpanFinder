@@ -477,6 +477,10 @@ namespace Span
         {
             this.InitializeComponent();
 
+            // 툴바 폭에 따라 주소 표시줄이 밀려 사라지지 않도록 반응형 압축.
+            RootGrid.Loaded += (_, _) => UpdateUnifiedBarResponsiveLayout(RootGrid.ActualWidth);
+            RootGrid.SizeChanged += (_, e) => UpdateUnifiedBarResponsiveLayout(e.NewSize.Width);
+
             // FontScaleService 싱글톤은 App.xaml 에 <helpers:FontScaleService x:Key="FontScale"/>
             // 로 선언되어 XAML 파서가 Application.Resources 에 등록함. XAML {StaticResource FontScale}
             // 와 C# FontScaleService.Instance 는 동일한 객체 하나만 존재.
@@ -3555,12 +3559,14 @@ namespace Span
 
         /// <summary>
         /// 연결 다이얼로그 표시. existing이 null이면 새 연결, non-null이면 편집 모드.
-        /// 반환: (result, connInfo, password, saveChecked)
+        /// prefilledNew=true이면 existing을 새 연결의 초기값으로만 사용한다(주소창 URL 입력 등).
+        /// 반환: (result, connInfo, password, saveChecked, provider)
         /// </summary>
         private async Task<(ContentDialogResult result, Models.ConnectionInfo? connInfo, string? password, bool saveChecked, IFileSystemProvider? provider)>
-            ShowConnectionDialog(Models.ConnectionInfo? existing)
+            ShowConnectionDialog(Models.ConnectionInfo? existing, bool prefilledNew = false)
         {
-            var isEdit = existing != null;
+            var isEdit = existing != null && !prefilledNew;
+            var seed = existing;
             var isSmbEdit = isEdit && existing!.Protocol == Models.RemoteProtocol.SMB;
 
             var dialogPanel = new StackPanel { Spacing = 8 };
@@ -3642,7 +3648,7 @@ namespace Span
                 protocolCombo = new ComboBox
                 {
                     ItemsSource = new[] { "SFTP", "FTP", "FTPS" },
-                    SelectedIndex = isEdit ? (int)existing!.Protocol : 0,
+                    SelectedIndex = seed != null ? (int)seed.Protocol : 0,
                     HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch
                 };
                 Grid.SetColumn(protocolCombo, 1);
@@ -3651,7 +3657,7 @@ namespace Span
                 hostInput = new TextBox
                 {
                     PlaceholderText = "example.com",
-                    Text = isEdit ? existing!.Host : "",
+                    Text = seed != null ? seed.Host : "",
                     Margin = new Thickness(8, 0, 0, 0)
                 };
                 Grid.SetColumn(hostInput, 2);
@@ -3659,7 +3665,7 @@ namespace Span
 
                 portInput = new NumberBox
                 {
-                    Value = isEdit ? existing!.Port : 22,
+                    Value = seed != null ? seed.Port : 22,
                     Minimum = 1,
                     Maximum = 65535,
                     SpinButtonPlacementMode = Microsoft.UI.Xaml.Controls.NumberBoxSpinButtonPlacementMode.Hidden,
@@ -3678,14 +3684,14 @@ namespace Span
                         _loc.Get("FTPS_Explicit"),
                         _loc.Get("FTPS_Implicit")
                     },
-                    SelectedIndex = isEdit &&
-                                    existing!.FtpsMode == Models.FtpsEncryptionMode.Implicit
+                    SelectedIndex = seed != null &&
+                                    seed.FtpsMode == Models.FtpsEncryptionMode.Implicit
                         ? 1 : 0,
                     HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch
                 };
                 ftpsModeRow = MakeRow("FTPS_Mode", ftpsModeCombo);
                 ftpsModeRow.Visibility =
-                    (isEdit ? existing!.Protocol : Models.RemoteProtocol.SFTP) ==
+                    (seed != null ? seed.Protocol : Models.RemoteProtocol.SFTP) ==
                     Models.RemoteProtocol.FTPS
                         ? Microsoft.UI.Xaml.Visibility.Visible
                         : Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -3717,13 +3723,13 @@ namespace Span
                 usernameInput = new TextBox
                 {
                     PlaceholderText = "user",
-                    Text = isEdit ? existing!.Username : ""
+                    Text = seed != null ? seed.Username : ""
                 };
                 dialogPanel.Children.Add(MakeRow("Username", usernameInput));
 
                 // 인증 방식 (SFTP만 SSH 키 지원)
-                var isSftp = isEdit ? existing!.Protocol == Models.RemoteProtocol.SFTP : true;
-                var useSshKey = isEdit && existing!.AuthMethod == Models.AuthMethod.SshKey;
+                var isSftp = (seed != null ? seed.Protocol : Models.RemoteProtocol.SFTP) == Models.RemoteProtocol.SFTP;
+                var useSshKey = isEdit && seed!.AuthMethod == Models.AuthMethod.SshKey;
 
                 // 인증 방식 라디오 (인라인)
                 var authInline = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -3763,7 +3769,7 @@ namespace Span
                 sshKeyPathInput = new TextBox
                 {
                     PlaceholderText = @"C:\Users\...\.ssh\id_rsa",
-                    Text = isEdit && !string.IsNullOrEmpty(existing!.SshKeyPath) ? existing.SshKeyPath : ""
+                    Text = seed != null && !string.IsNullOrEmpty(seed.SshKeyPath) ? seed.SshKeyPath : ""
                 };
                 Grid.SetColumn(sshKeyPathInput, 0);
                 keyInputRow.Children.Add(sshKeyPathInput);
@@ -3840,7 +3846,7 @@ namespace Span
                 pathInput = new TextBox
                 {
                     PlaceholderText = "/",
-                    Text = isEdit ? existing!.RemotePath : "/"
+                    Text = seed != null ? seed.RemotePath : "/"
                 };
                 dialogPanel.Children.Add(MakeRow("RemotePath", pathInput));
 
@@ -3848,14 +3854,14 @@ namespace Span
                 displayNameInput = new TextBox
                 {
                     PlaceholderText = _loc.Get("Optional"),
-                    Text = isEdit ? existing!.DisplayName : ""
+                    Text = seed != null ? seed.DisplayName : ""
                 };
                 dialogPanel.Children.Add(MakeRow("DisplayNameOptional", displayNameInput));
 
                 // 연결 그룹(폴더) — 선택 사항. "Production/Web"처럼 경로로 입력한다.
                 groupInput = new TextBox
                 {
-                    Text = isEdit ? GetGroupPathForConnection(existing!) ?? "" : "",
+                    Text = isEdit ? GetGroupPathForConnection(seed!) ?? "" : "",
                     PlaceholderText = "Production/Web"
                 };
                 dialogPanel.Children.Add(MakeRow("GroupPath", groupInput));
@@ -4139,7 +4145,7 @@ namespace Span
                         : Models.FtpsEncryptionMode.Explicit
                 };
 
-                var (result, connInfo, password, _, provider) = await ShowConnectionDialog(prefilled);
+                var (result, connInfo, password, _, provider) = await ShowConnectionDialog(prefilled, prefilledNew: true);
                 if (result != ContentDialogResult.Primary || connInfo == null || provider == null) return;
 
                 // 네트워크 바로가기에서 온 연결은 항상 저장
