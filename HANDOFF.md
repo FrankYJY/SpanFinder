@@ -8,7 +8,7 @@ Fork: `https://github.com/FrankYJY/SpanFinder.git`
 ## Read this first
 
 The base remote-workflow snapshot was committed and pushed to the fork's
-`origin/main` (base commit `79cc75a`; latest feature commit `b6315c5`, 2026-12-29). On the
+`origin/main` (base commit `79cc75a`; latest feature commit `e0d6182`, 2026-12-29). On the
 target machine use GitHub as the source of truth:
 
 ```powershell
@@ -199,6 +199,37 @@ The Miller view now has an explicit per-pane **RootPath**:
   columns without reconnecting; malformed `sftp://` shows toast; `sftp://` URL
   opens prefilled SFTP dialog with the exact path. Full suite: 987 passed, 12
   skipped, 0 failed.
+
+### Transfer reliability & scan progress (2026-12-29, commit `e0d6182`)
+- **Large-folder scan progress/cancel**: `RemoteTransferQueueService.ActiveScans`
+  exposes `TransferScanProgress` rows (files, folders, bytes, current path)
+  while folder expansion runs, before jobs are added to the queue. The transfer
+  panel shows a scanning row with a Cancel button (`Transfer_Scanning`,
+  `Transfer_ScanSummary`, `Transfer_ScanCancel`). Cancel aborts only that
+  batch's scan and enqueues nothing. Destination directories created eagerly
+  during planning are removed on cancel/failure (empty directories only,
+  deepest-first; `RemoteTransferBatch.NewlyCreatedDirectories`).
+- **Conflict prompt queue**: multiple batches detecting conflicts used to
+  race for the single WinUI ContentDialog, and the second got a silent Cancel.
+  `MainWindow` now serializes `PromptTransferConflictAsync` with a FIFO
+  `SemaphoreSlim`, and waits for unrelated dialogs to close before prompting.
+- **Automatic retries setting**: Settings → Tools now exposes Automatic retries
+  (0–5, default 2; `MaxRemoteTransferAutoRetries`), used by the transfer
+  queue's transient-error retry loop.
+- **Interaction fixes found during smoke testing**:
+  - Clicking the first item of a freshly created Miller column was swallowed by
+    `SuppressInitialSelection`; pointer selection now clears the flag
+    (including handled-event PointerPressed and left-button check).
+  - Remote-only Ctrl+C/Ctrl+X no longer clears the internal clipboard when the
+    OS StorageItems clipboard write cannot represent remote paths.
+  - Pasting with a selected remote folder in Miller mode now targets that
+    folder instead of its parent column.
+  - Address-bar edit focus retries across frames (`FocusEditTextBoxAsync`
+    loop), fixing click/Ctrl+L where the text box was not materialized yet.
+- Smoke-tested with local mini FTP: remote folder Ctrl+C → navigate → Ctrl+V,
+  scanning row appeared ("正在扫描… 21 个文件 · 8 个文件夹"), cancel removed the
+  panel and left the destination folder empty. Tests: 987 passed, 12 skipped,
+  0 failed.
 
 ## What is implemented
 
