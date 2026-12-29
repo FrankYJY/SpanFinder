@@ -58,6 +58,7 @@ public class SettingsServiceStub : ISettingsService
     public bool ShowCopilotMenu { get; set; }
     public bool AutoUploadRemoteEdits { get; set; } = true;
     public int MaxConcurrentRemoteTransfers { get; set; } = 2;
+    public int MaxRemoteTransferAutoRetries { get; set; } = 2;
     public bool SidebarShowHome { get; set; } = true;
     public bool SidebarShowFavorites { get; set; } = true;
     public bool SidebarShowLocalDrives { get; set; } = true;

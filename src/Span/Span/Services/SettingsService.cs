@@ -497,6 +497,16 @@ public class SettingsService : ISettingsService
         set => Set("MaxConcurrentRemoteTransfers", Math.Clamp(value, 1, 8));
     }
 
+    /// <summary>
+    /// 일시적 네트워크 오류(타임아웃/소켓/IO)로 실패한 원격 전송 작업을 자동 재시도할 횟수.
+    /// 0이면 자동 재시도하지 않는다.
+    /// </summary>
+    public int MaxRemoteTransferAutoRetries
+    {
+        get => Math.Clamp(Get("MaxRemoteTransferAutoRetries", 2), 0, 5);
+        set => Set("MaxRemoteTransferAutoRetries", Math.Clamp(value, 0, 5));
+    }
+
     // ── General ──
 
     public int StartupBehavior

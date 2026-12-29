@@ -296,6 +296,12 @@ namespace Span.Services
         /// <summary>전송 전에 다시 만들어야 하는 대상 폴더 목록(대체 후 복구용).</summary>
         internal readonly HashSet<string> PlannedDirectories = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// 폴더 펼치기(계획 수립) 중 새로 만든 빈 대상 폴더. 계획이 취소/실패하면
+        /// 큐에 작업이 추가되지 않으므로 이 폴더들도 되돌려 빈 껍데기를 남기지 않는다.
+        /// </summary>
+        internal readonly List<string> NewlyCreatedDirectories = new();
+
         /// <summary>이 배치에서 이미 존재를 확인/생성한 원격 상위 폴더.</summary>
         internal readonly ConcurrentDictionary<string, byte> EnsuredRemoteDirectories =
             new(StringComparer.OrdinalIgnoreCase);

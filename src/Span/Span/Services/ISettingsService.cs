@@ -50,6 +50,9 @@ namespace Span.Services
         /// <summary>동시에 실행할 원격 전송 수(서버별 직렬화는 별도). 1~8.</summary>
         int MaxConcurrentRemoteTransfers { get; set; }
 
+        /// <summary>일시적 네트워크 오류 시 자동 재시도 횟수. 0~5.</summary>
+        int MaxRemoteTransferAutoRetries { get; set; }
+
         // Sidebar section visibility
         bool SidebarShowHome { get; set; }
         bool SidebarShowFavorites { get; set; }

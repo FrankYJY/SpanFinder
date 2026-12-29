@@ -21,7 +21,7 @@ namespace Span.Services
         // 서로 다른 서버는 병렬로 전송할 수 있다. 같은 서버의 작업은
         // RemoteTransferEngine의 연결 단위 잠금으로 순차 실행된다.
         private const int DefaultMaxConcurrentTransfers = 2;
-        private const int MaxAutoRetries = 2;
+        private const int DefaultMaxAutoRetries = 2;
 
         private readonly FileSystemRouter _router;
         private readonly RemoteTransferEngine _engine;
@@ -37,6 +37,12 @@ namespace Span.Services
 
         /// <summary>UI에 표시되는 전체 작업 목록 (완료/실패 항목 포함).</summary>
         public Helpers.RangeObservableCollection<TransferJob> Jobs { get; } = new();
+
+        /// <summary>
+        /// 폴더 펼치기(스캔) 중인 배치 목록. 큐에 작업이 추가되기 전에도 UI에서
+        /// 진행 상황을 보여주고 취소할 수 있다. 스캔이 끝나면 자동 제거된다.
+        /// </summary>
+        public Helpers.RangeObservableCollection<TransferScanProgress> ActiveScans { get; } = new();
 
         /// <summary>
         /// 앱 재시작 후 복원된 작업을 재개할 때, 저장된 자격 증명으로 원격 연결을
@@ -76,6 +82,9 @@ namespace Span.Services
 
         private int MaxConcurrentTransfers =>
             _settings?.MaxConcurrentRemoteTransfers ?? DefaultMaxConcurrentTransfers;
+
+        private int MaxAutoRetries =>
+            _settings?.MaxRemoteTransferAutoRetries ?? DefaultMaxAutoRetries;
 
         private static void CleanupOldLocalParts()
         {
@@ -134,89 +143,122 @@ namespace Span.Services
                 CompletionCallback = onCompleted
             };
 
-            // 폴더 펼치기/충돌 확인도 같은 서버 연결을 사용하므로, 실행 중인
-            // 전송 작업과 겹치지 않게 연결 잠금을 잡고 수행한다.
-            var connectionPaths = new List<string>();
-            foreach (var sourcePath in sourcePaths)
+            // 폴더 펼치기 진행률/취소용. 호출자 ct와 스캔 취소 버튼을 연결한다.
+            using var scanCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var effectiveCt = scanCts.Token;
+            var scan = new TransferScanProgress
             {
-                if (FileSystemRouter.IsRemotePath(sourcePath))
-                    connectionPaths.Add(sourcePath);
-            }
-            if (FileSystemRouter.IsRemotePath(destinationDirectory))
-                connectionPaths.Add(destinationDirectory);
+                BatchId = batch.Id,
+                Description = description
+            };
+            scan.AttachCancellation(scanCts);
+            AddScan(scan, dispatcherQueue);
 
-            List<SemaphoreSlim>? gates = await RemoteConnectionLock.AcquireManyAsync(
-                connectionPaths, ct).ConfigureAwait(false);
-
-            // 충돌 대화상자를 기다리는 동안 서버 연결 잠금을 쥐고 있으면
-            // 다른 전송/Direct Edit이 막힌다. 질문 전에 잠금을 놓고, 응답 후 다시 잡는다.
-            Func<TransferConflictRequest, Task<TransferConflictDecision>>? conflictPrompt =
-                ConflictPrompt == null
-                    ? null
-                    : async request =>
-                    {
-                        var held = gates;
-                        if (held != null)
-                        {
-                            gates = null;
-                            RemoteConnectionLock.ReleaseMany(held);
-                        }
-
-                        try
-                        {
-                            return await ConflictPrompt(request).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            if (gates == null)
-                            {
-                                gates = await RemoteConnectionLock
-                                    .AcquireManyAsync(connectionPaths, ct)
-                                    .ConfigureAwait(false);
-                            }
-                        }
-                    };
-
-            List<TransferJob> jobs;
             try
             {
-                jobs = await BuildJobsAsync(
-                    batch, sourcePaths, destinationDirectory, isMove,
-                    conflictResolution, applyToAll, dispatcherQueue, ct,
-                    conflictPrompt).ConfigureAwait(false);
+                // 폴더 펼치기/충돌 확인도 같은 서버 연결을 사용하므로, 실행 중인
+                // 전송 작업과 겹치지 않게 연결 잠금을 잡고 수행한다.
+                var connectionPaths = new List<string>();
+                foreach (var sourcePath in sourcePaths)
+                {
+                    if (FileSystemRouter.IsRemotePath(sourcePath))
+                        connectionPaths.Add(sourcePath);
+                }
+                if (FileSystemRouter.IsRemotePath(destinationDirectory))
+                    connectionPaths.Add(destinationDirectory);
+
+                List<SemaphoreSlim>? gates = await RemoteConnectionLock.AcquireManyAsync(
+                    connectionPaths, effectiveCt).ConfigureAwait(false);
+
+                // 충돌 대화상자를 기다리는 동안 서버 연결 잠금을 쥐고 있으면
+                // 다른 전송/Direct Edit이 막힌다. 질문 전에 잠금을 놓고, 응답 후 다시 잡는다.
+                Func<TransferConflictRequest, Task<TransferConflictDecision>>? conflictPrompt =
+                    ConflictPrompt == null
+                        ? null
+                        : async request =>
+                        {
+                            var held = gates;
+                            if (held != null)
+                            {
+                                gates = null;
+                                RemoteConnectionLock.ReleaseMany(held);
+                            }
+
+                            try
+                            {
+                                return await ConflictPrompt(request).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                if (gates == null)
+                                {
+                                    gates = await RemoteConnectionLock
+                                        .AcquireManyAsync(connectionPaths, effectiveCt)
+                                        .ConfigureAwait(false);
+                                }
+                            }
+                        };
+
+                var tracker = new ScanTracker(
+                    (files, folders, bytes, currentPath) =>
+                        ReportScan(scan, dispatcherQueue, files, folders, bytes, currentPath));
+
+                List<TransferJob> jobs;
+                try
+                {
+                    jobs = await BuildJobsAsync(
+                        batch, sourcePaths, destinationDirectory, isMove,
+                        conflictResolution, applyToAll, dispatcherQueue, effectiveCt,
+                        conflictPrompt, tracker).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // 계획 도중 취소/실패하면 큐에 작업이 추가되지 않는다.
+                    // 계획 중 미리 만들어 둔 빈 대상 폴더도 정리한다.
+                    await CleanupNewlyCreatedDirectoriesAsync(batch).ConfigureAwait(false);
+                    throw;
+                }
+                finally
+                {
+                    if (gates != null)
+                        RemoteConnectionLock.ReleaseMany(gates);
+                }
+
+                tracker.Flush();
+                effectiveCt.ThrowIfCancellationRequested();
+
+                batch.Jobs = jobs;
+                batch.RemainingJobs = jobs.Count;
+
+                foreach (var job in jobs)
+                {
+                    job.Batch = batch;
+                    job.DispatcherQueue = dispatcherQueue;
+                }
+
+                AddJobsToCollection(jobs, dispatcherQueue);
+
+                // 충돌로 건너뛴 항목은 이미 완료 상태다.
+                foreach (var job in jobs.Where(j => j.IsTerminal).ToList())
+                    MarkBatchTerminal(job, job.Status, job.ErrorMessage);
+
+                lock (_sync)
+                {
+                    _pending.AddRange(jobs.Where(j => j.Status == TransferStatus.Queued));
+                }
+
+                StartQueuedJobs();
+
+                if (jobs.Count == 0)
+                    _ = FinalizeBatchAsync(batch);
+
+                return batch;
             }
             finally
             {
-                if (gates != null)
-                    RemoteConnectionLock.ReleaseMany(gates);
+                scan.DetachCancellation();
+                RemoveScan(scan, dispatcherQueue);
             }
-
-            batch.Jobs = jobs;
-            batch.RemainingJobs = jobs.Count;
-
-            foreach (var job in jobs)
-            {
-                job.Batch = batch;
-                job.DispatcherQueue = dispatcherQueue;
-            }
-
-            AddJobsToCollection(jobs, dispatcherQueue);
-
-            // 충돌로 건너뛴 항목은 이미 완료 상태다.
-            foreach (var job in jobs.Where(j => j.IsTerminal).ToList())
-                MarkBatchTerminal(job, job.Status, job.ErrorMessage);
-
-            lock (_sync)
-            {
-                _pending.AddRange(jobs.Where(j => j.Status == TransferStatus.Queued));
-            }
-
-            StartQueuedJobs();
-
-            if (jobs.Count == 0)
-                _ = FinalizeBatchAsync(batch);
-
-            return batch;
         }
 
         /// <summary>
@@ -1011,10 +1053,11 @@ namespace Span.Services
             bool applyToAll,
             DispatcherQueue? dispatcherQueue,
             CancellationToken ct,
-            Func<TransferConflictRequest, Task<TransferConflictDecision>>? conflictPrompt = null)
+            Func<TransferConflictRequest, Task<TransferConflictDecision>>? conflictPrompt = null,
+            ScanTracker? tracker = null)
         {
             var jobs = new List<TransferJob>();
-            var conflictState = new ConflictState { Prompt = conflictPrompt };
+            var conflictState = new ConflictState { Prompt = conflictPrompt, Tracker = tracker };
 
             foreach (var sourcePath in sourcePaths)
             {
@@ -1094,6 +1137,7 @@ namespace Span.Services
         {
             bool destIsRemote = FileSystemRouter.IsRemotePath(destinationParentDir);
             string displayName = FileOperationHelpers.GetFileName(sourceDirUri);
+            conflictState.Tracker?.AddFolder(sourceDirUri);
             string destinationDir = FileOperationHelpers.CombinePath(
                 destinationParentDir, displayName, destIsRemote);
 
@@ -1153,6 +1197,7 @@ namespace Span.Services
             string displayName = Path.GetFileName(sourceDir.TrimEnd(
                 Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             if (string.IsNullOrEmpty(displayName)) displayName = sourceDir;
+            conflictState.Tracker?.AddFolder(sourceDir);
 
             string destinationDir = destIsRemote
                 ? FileOperationHelpers.CombinePath(destinationParentDir, displayName, true)
@@ -1218,6 +1263,8 @@ namespace Span.Services
                 }
                 catch { /* 크기 미상 → 엔진이 전송 중 실제 크기를 사용한다 */ }
             }
+
+            conflictState.Tracker?.AddFile(sourcePath, size);
 
             bool destIsRemote = FileSystemRouter.IsRemotePath(destinationPath);
             bool exists;
@@ -1429,6 +1476,53 @@ namespace Span.Services
         {
             public ConflictResolution? ForcedResolution { get; set; }
             public Func<TransferConflictRequest, Task<TransferConflictDecision>>? Prompt { get; init; }
+            public ScanTracker? Tracker { get; init; }
+        }
+
+        /// <summary>
+        /// 폴더 재귀 열거 중 파일/폴더/용량을 세고 UI 스레드 부하를 줄이기 위해
+        /// 100ms 간격으로 진행률을 보고한다.
+        /// </summary>
+        private sealed class ScanTracker
+        {
+            private readonly Action<int, int, long, string> _report;
+            private int _files;
+            private int _folders;
+            private long _bytes;
+            private string _lastPath = string.Empty;
+            private DateTime _lastReportUtc = DateTime.MinValue;
+
+            public ScanTracker(Action<int, int, long, string> report)
+            {
+                _report = report;
+            }
+
+            public void AddFile(string path, long size)
+            {
+                _files++;
+                if (size > 0 && _bytes <= long.MaxValue - size)
+                    _bytes += size;
+                Report(path, force: false);
+            }
+
+            public void AddFolder(string path)
+            {
+                _folders++;
+                Report(path, force: false);
+            }
+
+            public void Flush() => Report(_lastPath, force: true);
+
+            private void Report(string path, bool force)
+            {
+                _lastPath = path;
+                var now = DateTime.UtcNow;
+                if (!force && (now - _lastReportUtc).TotalMilliseconds < 100)
+                    return;
+
+                _lastReportUtc = now;
+                _report(_files, _folders, _bytes, path);
+            }
         }
 
         private TransferJob CreateSkippedJob(
@@ -1492,11 +1586,13 @@ namespace Span.Services
                     await provider.CreateDirectoryAsync(
                         FileSystemRouter.ExtractRemotePath(uniqueDir), ct).ConfigureAwait(false);
                     batch.PlannedDirectories.Add(uniqueDir);
+                    batch.NewlyCreatedDirectories.Add(uniqueDir);
                     return (uniqueDir, resolution);
                 }
 
                 await provider.CreateDirectoryAsync(remoteDir, ct).ConfigureAwait(false);
                 batch.PlannedDirectories.Add(destinationDir);
+                batch.NewlyCreatedDirectories.Add(destinationDir);
                 return (destinationDir, conflictResolution);
             }
 
@@ -1523,12 +1619,52 @@ namespace Span.Services
                 destinationDir = FileOperationHelpers.GetUniqueFileName(destinationDir);
                 Directory.CreateDirectory(destinationDir);
                 batch.PlannedDirectories.Add(destinationDir);
+                batch.NewlyCreatedDirectories.Add(destinationDir);
                 return (destinationDir, resolution);
             }
 
             Directory.CreateDirectory(destinationDir);
             batch.PlannedDirectories.Add(destinationDir);
+            batch.NewlyCreatedDirectories.Add(destinationDir);
             return (destinationDir, conflictResolution);
+        }
+
+        /// <summary>
+        /// 계획 수립 중 새로 만든 빈 대상 폴더를 역순(깊은 경로 먼저)으로 제거한다.
+        /// 내용이 생겼거나 삭제에 실패한 폴더는 건드리지 않는다.
+        /// </summary>
+        private async Task CleanupNewlyCreatedDirectoriesAsync(RemoteTransferBatch batch)
+        {
+            foreach (var directory in batch.NewlyCreatedDirectories
+                         .OrderByDescending(CountPathSeparators))
+            {
+                try
+                {
+                    if (FileSystemRouter.IsRemotePath(directory))
+                    {
+                        var provider = _router.GetConnectionForPath(directory);
+                        if (provider == null) continue;
+                        var remoteDir = FileSystemRouter.ExtractRemotePath(directory);
+                        if (await provider.ExistsAsync(remoteDir, CancellationToken.None)
+                                .ConfigureAwait(false))
+                        {
+                            // recursive:false — 비어 있지 않으면 서버가 거부하므로 데이터는 안전하다.
+                            await provider.DeleteAsync(remoteDir, recursive: false, CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    else if (Directory.Exists(directory) &&
+                             Directory.GetFileSystemEntries(directory).Length == 0)
+                    {
+                        Directory.Delete(directory, recursive: false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[TransferQueue] Scan cleanup skipped '{directory}': {ex.Message}");
+                }
+            }
         }
 
         private async Task<string> GetUniqueDestinationAsync(
@@ -1864,6 +2000,61 @@ namespace Span.Services
             }
 
             dispatcher.TryEnqueue(() => action());
+        }
+
+        /// <summary>현재 폴더 펼치기 중인 모든 배치의 스캔을 취소한다.</summary>
+        public void CancelActiveScans()
+        {
+            foreach (var scan in ActiveScans.ToList())
+                scan.Cancel();
+        }
+
+        private void AddScan(TransferScanProgress scan, DispatcherQueue? dispatcherQueue)
+        {
+            if (dispatcherQueue == null || dispatcherQueue.HasThreadAccess)
+            {
+                ActiveScans.Add(scan);
+                return;
+            }
+
+            dispatcherQueue.TryEnqueue(() => ActiveScans.Add(scan));
+        }
+
+        private void RemoveScan(TransferScanProgress scan, DispatcherQueue? dispatcherQueue)
+        {
+            void Remove() => ActiveScans.Remove(scan);
+            if (dispatcherQueue == null || dispatcherQueue.HasThreadAccess)
+            {
+                Remove();
+                return;
+            }
+
+            dispatcherQueue.TryEnqueue(Remove);
+        }
+
+        private static void ReportScan(
+            TransferScanProgress scan,
+            DispatcherQueue? dispatcherQueue,
+            int files,
+            int folders,
+            long bytes,
+            string currentPath)
+        {
+            void Apply()
+            {
+                scan.ScannedFiles = files;
+                scan.ScannedFolders = folders;
+                scan.ScannedBytes = bytes;
+                scan.CurrentPath = currentPath;
+            }
+
+            if (dispatcherQueue == null || dispatcherQueue.HasThreadAccess)
+            {
+                Apply();
+                return;
+            }
+
+            dispatcherQueue.TryEnqueue(Apply);
         }
 
         private void AddJobsToCollection(

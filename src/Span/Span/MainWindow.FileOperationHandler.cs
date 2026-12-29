@@ -380,19 +380,31 @@ namespace Span
                 _clipboardPaths.Add(item.Path);
             _isCutOperation = false;
 
-            // Issue #62: 즉시 렌더링 + Flush — 지연 렌더링 콜백이 빈 목록을 넘겨
-            // 탐색기에서 CLIPBRD_E_BAD_DATA가 발생하던 문제 해결.
-            _suppressNextClipboardChange = true;
-            int clipboardGen = ++_clipboardOpGen;
-            var writeResult = await Helpers.ClipboardInteropHelper.SetFilesAsync(_clipboardPaths, isCut: false);
-            if (!IsLatestClipboardOp(writeResult, clipboardGen)) return;
-            if (writeResult == Helpers.ClipboardWriteResult.Failed)
+            // 원격 전용 선택은 OS 파일 클립보드(StorageItems)에 넣을 수 없다.
+            // 그 경우 SetFilesAsync가 Failed를 반환해 내부 클립보드까지 지워지므로,
+            // 시스템 클립보드는 건드리지 않고 앱 내부 복사 상태만 유지한다.
+            bool remoteOnly = _clipboardPaths.All(FileSystemRouter.IsRemotePath);
+            if (!remoteOnly)
             {
+                // Issue #62: 즉시 렌더링 + Flush — 지연 렌더링 콜백이 빈 목록을 넘겨
+                // 탐색기에서 CLIPBRD_E_BAD_DATA가 발생하던 문제 해결.
+                _suppressNextClipboardChange = true;
+                int clipboardGen = ++_clipboardOpGen;
+                var writeResult = await Helpers.ClipboardInteropHelper.SetFilesAsync(_clipboardPaths, isCut: false);
+                if (!IsLatestClipboardOp(writeResult, clipboardGen)) return;
+                if (writeResult == Helpers.ClipboardWriteResult.Failed)
+                {
+                    _suppressNextClipboardChange = false;
+                    _clipboardPaths.Clear();
+                    UpdateToolbarButtonStates();
+                    ViewModel.ShowToast(_loc.Get("Toast_ClipboardFailed"));
+                    return;
+                }
+            }
+            else
+            {
+                _clipboardOpGen++;
                 _suppressNextClipboardChange = false;
-                _clipboardPaths.Clear();
-                UpdateToolbarButtonStates();
-                ViewModel.ShowToast(_loc.Get("Toast_ClipboardFailed"));
-                return;
             }
             UpdateToolbarButtonStates();
 
@@ -498,20 +510,30 @@ namespace Span
                 _clipboardPaths.Add(item.Path);
             _isCutOperation = true;
 
-            // Issue #62: 즉시 렌더링 + Flush (HandleCopy와 동일)
-            _suppressNextClipboardChange = true;
-            int clipboardGen = ++_clipboardOpGen;
-            var writeResult = await Helpers.ClipboardInteropHelper.SetFilesAsync(_clipboardPaths, isCut: true);
-            if (!IsLatestClipboardOp(writeResult, clipboardGen)) return;
-            if (writeResult == Helpers.ClipboardWriteResult.Failed)
+            // 원격 전용 선택은 OS 파일 클립보드에 넣을 수 없으므로 내부 잘라내기 상태만 유지한다.
+            bool remoteOnly = _clipboardPaths.All(FileSystemRouter.IsRemotePath);
+            if (!remoteOnly)
             {
+                // Issue #62: 즉시 렌더링 + Flush (HandleCopy와 동일)
+                _suppressNextClipboardChange = true;
+                int clipboardGen = ++_clipboardOpGen;
+                var writeResult = await Helpers.ClipboardInteropHelper.SetFilesAsync(_clipboardPaths, isCut: true);
+                if (!IsLatestClipboardOp(writeResult, clipboardGen)) return;
+                if (writeResult == Helpers.ClipboardWriteResult.Failed)
+                {
+                    _suppressNextClipboardChange = false;
+                    ClearCutState();
+                    _clipboardPaths.Clear();
+                    _isCutOperation = false;
+                    UpdateToolbarButtonStates();
+                    ViewModel.ShowToast(_loc.Get("Toast_ClipboardFailed"));
+                    return;
+                }
+            }
+            else
+            {
+                _clipboardOpGen++;
                 _suppressNextClipboardChange = false;
-                ClearCutState();
-                _clipboardPaths.Clear();
-                _isCutOperation = false;
-                UpdateToolbarButtonStates();
-                ViewModel.ShowToast(_loc.Get("Toast_ClipboardFailed"));
-                return;
             }
             UpdateToolbarButtonStates();
 
@@ -579,7 +601,8 @@ namespace Span
                 // Ctrl+V는 부모 폴더가 아닌 선택된 자식 폴더에 붙여넣어야 자연스러움.
                 if (col.SelectedChild is FolderViewModel selectedFolder
                     && !string.IsNullOrEmpty(selectedFolder.Path)
-                    && System.IO.Directory.Exists(selectedFolder.Path))
+                    && (System.IO.Directory.Exists(selectedFolder.Path)
+                        || FileSystemRouter.IsRemotePath(selectedFolder.Path)))
                 {
                     destDir = selectedFolder.Path;
                     targetFolder = selectedFolder;

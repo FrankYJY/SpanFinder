@@ -94,6 +94,9 @@ namespace Span
         private bool _isClosed = false;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>
             _remoteAutoConnectGates = new(StringComparer.OrdinalIgnoreCase);
+        // 여러 전송 배치가 동시에 충돌을 발견해도 ContentDialog는 하나만 열 수 있다.
+        // 두 번째 요청을 조용히 취소하지 않고 FIFO로 순서대로 물어보기 위한 직렬화 게이트.
+        private readonly SemaphoreSlim _transferConflictDialogGate = new(1, 1);
         private bool _remoteEditConflictDialogOpen;
         internal bool IsClosed => _isClosed;
 
@@ -4443,14 +4446,36 @@ namespace Span
                 return tcs.Task;
             }
 
-            void Show()
+            async Task ShowQueuedAsync()
             {
-                _ = ShowTransferConflictDialogAsync(request, tcs);
+                bool gateTaken = false;
+                try
+                {
+                    await _transferConflictDialogGate.WaitAsync();
+                    gateTaken = true;
+                    if (_isClosed)
+                    {
+                        tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                        return;
+                    }
+
+                    await ShowTransferConflictDialogAsync(request, tcs);
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLogger.Log(
+                        $"[TransferConflict] Queued prompt failed: {ex.Message}");
+                    tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                }
+                finally
+                {
+                    if (gateTaken) _transferConflictDialogGate.Release();
+                }
             }
 
             if (DispatcherQueue.HasThreadAccess)
-                Show();
-            else if (!DispatcherQueue.TryEnqueue(Show))
+                _ = ShowQueuedAsync();
+            else if (!DispatcherQueue.TryEnqueue(() => _ = ShowQueuedAsync()))
                 tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
 
             return tcs.Task;
@@ -4462,6 +4487,16 @@ namespace Span
         {
             try
             {
+                if (_isClosed)
+                {
+                    tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
+                    return;
+                }
+
+                // 비충돌 ContentDialog(비밀번호/설정 등)가 열려 있으면 ShowContentDialogSafeAsync가
+                // None을 반환해 전송이 취소돼 버린다. 다른 대화상자가 닫힐 때까지 기다렸다가 묻는다.
+                while (!_isClosed && _isContentDialogOpen)
+                    await Task.Delay(120);
                 if (_isClosed)
                 {
                     tcs.TrySetResult(new TransferConflictDecision { Cancel = true });
@@ -5318,6 +5353,15 @@ namespace Span
 
             if (_rubberBandHelpers.ContainsKey(grid)) return;
 
+            if (_suppressSelectionPointerHooked.Add(grid))
+            {
+                // ListViewItem이 PointerPressed를 처리해 버려도(handled) 첫 항목 클릭이
+                // 초기 포커스 선택으로 오인되지 않도록 터널링 없이 항상 받는다.
+                grid.AddHandler(UIElement.PointerPressedEvent,
+                    new Microsoft.UI.Xaml.Input.PointerEventHandler(OnMillerColumnContentPointerPressedForSuppress),
+                    true);
+            }
+
             var listView = VisualTreeHelpers.FindChild<ListView>(grid);
             if (listView == null) return;
 
@@ -5531,6 +5575,7 @@ namespace Span
                 helper.Detach();
                 _rubberBandHelpers.Remove(grid);
             }
+            _suppressSelectionPointerHooked.Remove(grid);
 
             if (_rightDragHelpers.TryGetValue(grid, out var rightDrag))
             {
@@ -5823,6 +5868,13 @@ namespace Span
             // Ignore focus-induced selection of the first item in a freshly created
             // column. The flag stays set until a real pointer/keyboard interaction;
             // otherwise ListView can re-select the first row and auto-open it.
+            // 실제 마우스 클릭(버튼이 눌린 상태)이나 PointerPressed(터치 포함)는
+            // 사용자 선택이므로 첫 항목이라도 삼키지 않는다.
+            if (folderVm.SuppressInitialSelection &&
+                (Helpers.NativeMethods.GetAsyncKeyState(Helpers.NativeMethods.VK_LBUTTON) & 0x8000) != 0)
+            {
+                folderVm.SuppressInitialSelection = false;
+            }
             if (folderVm.SuppressInitialSelection)
             {
                 if (listView.SelectedItems.Count == 1 &&
@@ -5900,6 +5952,17 @@ namespace Span
         /// OnMillerColumnContentGridLoaded에서 생성, Unloaded에서 제거.
         /// </summary>
         private readonly Dictionary<Grid, Border> _pathIndicators = new();
+        private readonly HashSet<Grid> _suppressSelectionPointerHooked = new();
+
+        /// <summary>
+        /// handledEventsToo PointerPressed: 실제 포인터 상호작용이 있으면 해당 컬럼의
+        /// 초기 포커스 선택 억제 플래그를 해제한다.
+        /// </summary>
+        private void OnMillerColumnContentPointerPressedForSuppress(object sender, PointerRoutedEventArgs e)
+        {
+            if (sender is Grid grid && grid.DataContext is FolderViewModel folderVm)
+                folderVm.SuppressInitialSelection = false;
+        }
 
         /// <summary>
         /// 각 컬럼의 플로팅 인디케이터의 이전 Y 위치를 추적하여 슬라이드 방향 결정에 사용.

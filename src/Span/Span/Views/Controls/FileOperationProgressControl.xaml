@@ -183,6 +183,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0" Padding="16,8,16,6"
@@ -225,7 +226,42 @@
                             </StackPanel>
                         </Grid>
 
-                        <ListView Grid.Row="1" x:Name="TransfersList"
+                        <!-- Folder expansion (scan) progress: visible before jobs exist -->
+                        <Border x:Name="ScanningPanel" Grid.Row="1"
+                                AutomationProperties.AutomationId="TransferScanningPanel"
+                                Visibility="Collapsed"
+                                Padding="16,8,10,8"
+                                BorderBrush="{ThemeResource SpanBorderSubtleBrush}"
+                                BorderThickness="0,1,0,0">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ProgressRing x:Name="ScanningRing" Width="14" Height="14"
+                                                      IsActive="True" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ScanningText" FontSize="11" FontWeight="SemiBold"
+                                                   AutomationProperties.AutomationId="Text_ScanningStatus"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="ScanningPathText" FontSize="10"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <Button x:Name="CancelScanButton" Grid.Column="1"
+                                        AutomationProperties.AutomationId="Button_CancelScan"
+                                        FontSize="10" Padding="6,3"
+                                        VerticalAlignment="Center"
+                                        helpers:CursorHelper.IsHandCursor="True"
+                                        Content="Cancel scan"
+                                        Click="OnCancelScanClick"
+                                        Style="{StaticResource DefaultButtonStyle}"/>
+                            </Grid>
+                        </Border>
+
+                        <ListView Grid.Row="2" x:Name="TransfersList"
                                   MaxHeight="300"
                                   SelectionMode="None"
                                   Background="Transparent"

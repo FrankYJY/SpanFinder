@@ -1,4 +1,4 @@
-﻿namespace Span.Services
+namespace Span.Services
 {
     public partial class LocalizationService
     {
@@ -211,6 +211,9 @@
             ("Transfer_ClearCompleted", "Clear", "지우기", "クリア", "清除已完成", "清除已完成", "Leeren", "Borrar", "Effacer", "Limpar"),
             ("Transfer_MinimizePanel", "Minimize", "최소화", "最小化", "最小化", "最小化", "Minimieren", "Minimizar", "Réduire", "Minimizar"),
             ("Transfer_ExpandPanel", "Expand", "펼치기", "展開", "展开", "展開", "Erweitern", "Expandir", "Développer", "Expandir"),
+            ("Transfer_Scanning", "Scanning…", "폴더 확인 중…", "スキャン中…", "正在扫描…", "正在掃描…", "Scannen…", "Analizando…", "Analyse…", "Verificando…"),
+            ("Transfer_ScanSummary", "{0} files · {1} folders", "{0}개 파일 · {1}개 폴더", "{0} ファイル · {1} フォルダー", "{0} 个文件 · {1} 个文件夹", "{0} 個檔案 · {1} 個資料夾", "{0} Dateien · {1} Ordner", "{0} archivos · {1} carpetas", "{0} fichiers · {1} dossiers", "{0} arquivos · {1} pastas"),
+            ("Transfer_ScanCancel", "Cancel scan", "확인 취소", "スキャン中止", "取消扫描", "取消掃描", "Scannen abbrechen", "Cancelar análisis", "Annuler l'analyse", "Cancelar verificação"),
             ("Import", "Import", "가져오기", "インポート", "导入", "匯入", "Importieren", "Importar", "Importer", "Importar"),
             ("Export", "Export", "내보내기", "エクスポート", "导出", "匯出", "Exportieren", "Exportar", "Exporter", "Exportar"),
             ("Browse", "Browse...", "찾아보기...", "参照...", "浏览...", "瀏覽...", "Durchsuchen...", "Examinar...", "Parcourir...", "Procurar..."),
@@ -880,6 +883,8 @@
             ("Settings_AutoUploadRemoteEdits", "Upload remote edits on save", "원격 파일 편집 내용 자동 업로드", "リモートファイルの編集内容をアップロード", "保存时自动上传远程修改", "儲存時自動上傳遠端修改", "Remote-Änderungen beim Speichern hochladen", "Subir cambios remotos al guardar", "Téléverser les modifications distantes à l'enregistrement", "Enviar alterações remotas ao salvar"),
             ("Settings_AutoUploadRemoteEditsDesc", "When a remote file opened in a local app is saved, upload it back to the server", "로컬 앱에서 연 원격 파일을 저장하면 서버로 자동 업로드합니다", "ローカルアプリで開いたリモートファイルを保存すると、サーバーへ自動アップロードします", "在本地应用中保存远程文件后，自动上传回服务器", "在本地應用程式中儲存遠端檔案後，自動上傳回伺服器", "Änderungen an einer lokal geöffneten Remotedatei werden beim Speichern automatisch auf den Server hochgeladen", "Los cambios guardados en un archivo remoto abierto localmente se suben automáticamente al servidor", "Les modifications d'un fichier distant ouvert localement sont automatiquement téléversées sur le serveur lors de l'enregistrement", "As alterações em um arquivo remoto aberto localmente são enviadas automaticamente ao servidor ao salvar"),
             ("Settings_RemoteTransferConcurrency", "Concurrent transfers", "동시 전송 수", "同時転送数", "并发传输数", "並行傳輸數", "Gleichzeitige Übertragungen", "Transferencias simultáneas", "Transferts simultanés", "Transferências simultâneas"),
+            ("Settings_RemoteTransferRetries", "Automatic retries", "자동 재시도 횟수", "自動再試行回数", "自动重试次数", "自動重試次數", "Automatische Wiederholungen", "Reintentos automáticos", "Nouvelles tentatives automatiques", "Tentativas automáticas"),
+            ("Settings_RemoteTransferRetriesDesc", "Retry transfers that fail with transient network errors (0–5)", "일시적 네트워크 오류로 실패한 전송을 자동으로 다시 시도합니다 (0~5)", "一時的なネットワークエラーで失敗した転送を自動的に再試行します (0～5)", "自动重试因临时网络错误而失败的传输 (0~5)", "自動重試因暫時網路錯誤而失敗的傳輸 (0~5)", "Übertragungen bei vorübergehenden Netzwerkfehlern automatisch wiederholen (0–5)", "Reintentar transferencias que fallan por errores de red transitorios (0–5)", "Réessayer automatiquement les transferts échoués pour des erreurs réseau temporaires (0–5)", "Repetir transferências que falham por erros transitórios de rede (0–5)"),
             ("Settings_RemoteTransferConcurrencyDesc", "Transfers to different servers can run in parallel (1–8); transfers to the same server run one at a time", "서로 다른 서버로의 전송을 동시에 실행합니다 (1~8). 같은 서버 전송은 순차 실행됩니다", "異なるサーバーへの転送を並行実行します（1～8）。同じサーバーへの転送は順番に実行されます", "可同时向不同服务器传输（1–8）；同一服务器的传输依次执行", "可同時向不同伺服器傳輸（1–8）；同一伺服器的傳輸依序執行", "Übertragungen zu verschiedenen Servern können parallel laufen (1–8); Übertragungen zum selben Server laufen nacheinander", "Las transferencias a distintos servidores pueden ejecutarse en paralelo (1–8); al mismo servidor, una a la vez", "Les transferts vers différents serveurs peuvent s'exécuter en parallèle (1–8) ; vers un même serveur, un à la fois", "As transferências para servidores diferentes podem ser executadas em paralelo (1–8); para o mesmo servidor, uma de cada vez"),
             ("RemoteEdit_Uploaded", "Uploaded to server: {0}", "서버에 업로드했습니다: {0}", "サーバーにアップロードしました: {0}", "已上传到服务器：{0}", "已上傳到伺服器：{0}", "Auf Server hochgeladen: {0}", "Subido al servidor: {0}", "Téléversé sur le serveur : {0}", "Enviado ao servidor: {0}"),
             ("RemoteEdit_UploadFailed", "Upload failed for {0}: {1}", "{0} 업로드 실패: {1}", "{0} のアップロードに失敗しました: {1}", "{0} 上传失败：{1}", "{0} 上傳失敗：{1}", "Hochladen von {0} fehlgeschlagen: {1}", "Error al subir {0}: {1}", "Échec du téléversement de {0} : {1}", "Falha ao enviar {0}: {1}"),

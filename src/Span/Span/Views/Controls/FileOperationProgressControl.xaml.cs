@@ -40,8 +40,11 @@ public sealed partial class FileOperationProgressControl : UserControl
             if (_transferQueue != null)
             {
                 _transferQueue.Jobs.CollectionChanged -= OnTransfersChanged;
+                _transferQueue.ActiveScans.CollectionChanged -= OnActiveScansChanged;
                 foreach (var job in _transferQueue.Jobs)
                     job.PropertyChanged -= OnTransferJobPropertyChanged;
+                foreach (var scan in _transferQueue.ActiveScans)
+                    scan.PropertyChanged -= OnScanPropertyChanged;
             }
         };
     }
@@ -64,8 +67,11 @@ public sealed partial class FileOperationProgressControl : UserControl
             if (_transferQueue != null)
             {
                 _transferQueue.Jobs.CollectionChanged -= OnTransfersChanged;
+                _transferQueue.ActiveScans.CollectionChanged -= OnActiveScansChanged;
                 foreach (var job in _transferQueue.Jobs)
                     job.PropertyChanged -= OnTransferJobPropertyChanged;
+                foreach (var scan in _transferQueue.ActiveScans)
+                    scan.PropertyChanged -= OnScanPropertyChanged;
             }
         };
     }
@@ -98,8 +104,11 @@ public sealed partial class FileOperationProgressControl : UserControl
         if (_transferQueue != null)
         {
             _transferQueue.Jobs.CollectionChanged -= OnTransfersChanged;
+            _transferQueue.ActiveScans.CollectionChanged -= OnActiveScansChanged;
             foreach (var job in _transferQueue.Jobs)
                 job.PropertyChanged -= OnTransferJobPropertyChanged;
+            foreach (var scan in _transferQueue.ActiveScans)
+                scan.PropertyChanged -= OnScanPropertyChanged;
         }
 
         _transferQueue = service;
@@ -108,7 +117,11 @@ public sealed partial class FileOperationProgressControl : UserControl
         _transferQueue.Jobs.CollectionChanged += OnTransfersChanged;
         foreach (var job in _transferQueue.Jobs)
             job.PropertyChanged += OnTransferJobPropertyChanged;
+        _transferQueue.ActiveScans.CollectionChanged += OnActiveScansChanged;
+        foreach (var scan in _transferQueue.ActiveScans)
+            scan.PropertyChanged += OnScanPropertyChanged;
 
+        UpdateScanningUi();
         UpdatePanelVisibility();
     }
 
@@ -171,10 +184,85 @@ public sealed partial class FileOperationProgressControl : UserControl
         DispatcherQueue.TryEnqueue(UpdateTransferButtonsState);
     }
 
+    private void OnActiveScansChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_transferQueue == null) return;
+
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var scan in _transferQueue.ActiveScans)
+            {
+                scan.PropertyChanged -= OnScanPropertyChanged;
+                scan.PropertyChanged += OnScanPropertyChanged;
+            }
+        }
+        else
+        {
+            if (e.OldItems != null)
+            {
+                foreach (var scan in e.OldItems.OfType<TransferScanProgress>())
+                    scan.PropertyChanged -= OnScanPropertyChanged;
+            }
+
+            if (e.NewItems != null)
+            {
+                foreach (var scan in e.NewItems.OfType<TransferScanProgress>())
+                    scan.PropertyChanged += OnScanPropertyChanged;
+            }
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            UpdateScanningUi();
+            UpdatePanelVisibility();
+        });
+    }
+
+    private void OnScanPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(UpdateScanningUi);
+    }
+
+    private void UpdateScanningUi()
+    {
+        var scans = _transferQueue?.ActiveScans;
+        bool hasScans = scans != null && scans.Count > 0;
+        ScanningPanel.Visibility = hasScans ? Visibility.Visible : Visibility.Collapsed;
+        CancelScanButton.IsEnabled = hasScans;
+        if (!hasScans || scans == null) return;
+
+        int files = 0, folders = 0;
+        foreach (var scan in scans)
+        {
+            files += scan.ScannedFiles;
+            folders += scan.ScannedFolders;
+        }
+
+        string scanning = _loc?.Get("Transfer_Scanning") ?? "Scanning…";
+        string summaryFormat = _loc?.Get("Transfer_ScanSummary") ?? "{0} files · {1} folders";
+        ScanningText.Text = $"{scanning} {string.Format(summaryFormat, files, folders)}";
+        CancelScanButton.Content = _loc?.Get("Transfer_ScanCancel") ?? "Cancel scan";
+
+        string path = scans.Count == 1
+            ? scans[0].CurrentPath
+            : string.Join("  ·  ", scans.Select(s => s.Description));
+        ScanningPathText.Text = path;
+        ScanningPathText.Visibility = string.IsNullOrEmpty(path)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void OnCancelScanClick(object sender, RoutedEventArgs e)
+    {
+        CancelScanButton.IsEnabled = false;
+        _transferQueue?.CancelActiveScans();
+    }
+
     private void UpdatePanelVisibility()
     {
         bool hasOperations = _boundManager?.ActiveOperations.Count > 0;
-        bool hasTransfers = _transferQueue?.Jobs.Count > 0;
+        bool hasTransfers = _transferQueue?.Jobs.Count > 0 ||
+                            _transferQueue?.ActiveScans.Count > 0;
         bool hasAny = hasOperations || hasTransfers;
 
         MultiOperationPanel.Visibility = hasAny
@@ -215,6 +303,8 @@ public sealed partial class FileOperationProgressControl : UserControl
         {
             string label = _loc?.Get("Transfers") ?? "Transfers";
             parts.Add($"{label} {_transferQueue.Jobs.Count}");
+            if (_transferQueue.ActiveScans.Count > 0)
+                parts.Add(_loc?.Get("Transfer_Scanning") ?? "Scanning…");
         }
         if (hasOperations && _boundManager != null)
         {
@@ -362,6 +452,7 @@ public sealed partial class FileOperationProgressControl : UserControl
             TransfersList.ItemsSource = _transferQueue.Jobs;
         }
 
+        UpdateScanningUi();
         UpdateTransferButtonsState();
     }
 }

@@ -1881,6 +1881,33 @@
                                 </Grid>
                             </Border>
 
+                            <!-- Remote transfer auto retry -->
+                            <Border Style="{StaticResource SettingsCardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource CardIconContainer}">
+                                        <FontIcon Glyph="&#xE72C;" Style="{StaticResource CardIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="RemoteTransferRetriesLabel" Text="자동 재시도 횟수" Style="{StaticResource SettingsCardLabel}" />
+                                        <TextBlock x:Name="RemoteTransferRetriesDesc" Text="일시적 네트워크 오류로 실패한 전송을 자동으로 다시 시도합니다 (0~5)" Style="{StaticResource SettingsCardDesc}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="RemoteTransferRetriesCombo" Grid.Column="2"
+                                              Width="72" VerticalAlignment="Center" SelectedIndex="2">
+                                        <ComboBoxItem Content="0" />
+                                        <ComboBoxItem Content="1" />
+                                        <ComboBoxItem Content="2" />
+                                        <ComboBoxItem Content="3" />
+                                        <ComboBoxItem Content="4" />
+                                        <ComboBoxItem Content="5" />
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+
                             <!-- Windows Shell Extras -->
                             <Border Style="{StaticResource SettingsCardBorder}">
                                 <Grid>

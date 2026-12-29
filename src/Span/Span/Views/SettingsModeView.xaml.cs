@@ -182,6 +182,8 @@ public sealed partial class SettingsModeView : UserControl
             RemoteEditAutoUploadToggle.IsOn = _settings.AutoUploadRemoteEdits;
             RemoteTransferConcurrencyCombo.SelectedIndex =
                 Math.Clamp(_settings.MaxConcurrentRemoteTransfers, 1, 8) - 1;
+            RemoteTransferRetriesCombo.SelectedIndex =
+                Math.Clamp(_settings.MaxRemoteTransferAutoRetries, 0, 5);
 
             // Preview: show folder info
             PreviewFolderInfoToggle.IsOn = _settings.PreviewShowFolderInfo;
@@ -389,6 +391,11 @@ public sealed partial class SettingsModeView : UserControl
         {
             if (!_isLoading && RemoteTransferConcurrencyCombo.SelectedIndex >= 0)
                 _settings.MaxConcurrentRemoteTransfers = RemoteTransferConcurrencyCombo.SelectedIndex + 1;
+        };
+        RemoteTransferRetriesCombo.SelectionChanged += (s, e) =>
+        {
+            if (!_isLoading && RemoteTransferRetriesCombo.SelectedIndex >= 0)
+                _settings.MaxRemoteTransferAutoRetries = RemoteTransferRetriesCombo.SelectedIndex;
         };
 
         // Preview: show folder info
@@ -892,6 +899,8 @@ public sealed partial class SettingsModeView : UserControl
             RemoteEditAutoUploadDesc.Text = _loc.Get("Settings_AutoUploadRemoteEditsDesc");
             RemoteTransferConcurrencyLabel.Text = _loc.Get("Settings_RemoteTransferConcurrency");
             RemoteTransferConcurrencyDesc.Text = _loc.Get("Settings_RemoteTransferConcurrencyDesc");
+            RemoteTransferRetriesLabel.Text = _loc.Get("Settings_RemoteTransferRetries");
+            RemoteTransferRetriesDesc.Text = _loc.Get("Settings_RemoteTransferRetriesDesc");
 
             // Support Development
             SupportTitle.Text = _loc.Get("Settings_SupportTitle") ?? "Support Development";

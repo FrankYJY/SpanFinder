@@ -184,21 +184,12 @@ namespace Span.Controls
             // 편집 모드 진입 시 최근 방문 폴더를 초기 제안으로 표시
             ShowRecentFoldersSuggestions();
 
-            // Collapsed→Visible 전환 후 내부 TextBox 비주얼 트리가 materialize될 때까지
-            // 한 프레임 대기. UpdateLayout()은 AccessViolation 위험이 있어 사용하지 않음.
+            // Collapsed→Visible 전환 후 내부 TextBox 비주얼 트리가 materialize되고
+            // 레이아웃이 끝날 때까지 여러 프레임 재시도한다. collapse→visible 직후
+            // TextBox가 아직 없거나 Focus()가 조용히 실패할 수 있기 때문이다.
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
             {
-                if (!_isEditMode) return;
-                FocusEditTextBox();
-
-                // collapse→visible 직후 첫 Focus는 레이아웃 전이라 실패하는 경우가 있다.
-                // 레이아웃이 끝난 Low 우선순위에서 한 번 더 확실히 포커스를 잡는다.
-                // (주소바를 처음 클릭하거나 Ctrl+L을 누르면 포커스가 목록에 남아
-                //  입력한 문자가 주소가 아닌 단축키로 처리되던 문제)
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                {
-                    if (_isEditMode) FocusEditTextBox();
-                });
+                if (_isEditMode) FocusEditTextBox();
             });
         }
 
@@ -215,8 +206,6 @@ namespace Span.Controls
                 AutoSuggest.Focus(FocusState.Programmatic);
             }
 
-            // Focus()는 collapse→visible 직후 레이아웃 전이면 조용히 실패한다.
-            // TryFocusAsync는 요소가 로드/레이아웃될 때까지 기다린 뒤 포커스를 설정한다.
             _ = FocusEditTextBoxAsync();
         }
 
@@ -224,25 +213,39 @@ namespace Span.Controls
         {
             try
             {
-                var textBox = FindDescendant<TextBox>(AutoSuggest);
-                Control target = textBox != null ? textBox : AutoSuggest;
-                var state = await FocusManager.TryFocusAsync(target, FocusState.Programmatic);
-                if (!_isEditMode) return;
-
-                textBox = FindDescendant<TextBox>(AutoSuggest);
-                if (textBox != null && textBox.FocusState == FocusState.Unfocused)
+                for (int attempt = 0; attempt < 12 && _isEditMode; attempt++)
                 {
-                    await FocusManager.TryFocusAsync(AutoSuggest, FocusState.Keyboard);
-                    textBox = FindDescendant<TextBox>(AutoSuggest);
-                    if (textBox != null && textBox.FocusState == FocusState.Unfocused)
-                        textBox.Focus(FocusState.Keyboard);
+                    var textBox = FindDescendant<TextBox>(AutoSuggest);
+                    if (textBox != null)
+                    {
+                        if (textBox.FocusState == FocusState.Unfocused)
+                        {
+                            await FocusManager.TryFocusAsync(textBox, FocusState.Programmatic);
+                            if (!_isEditMode) return;
+                            if (textBox.FocusState == FocusState.Unfocused)
+                                textBox.Focus(FocusState.Keyboard);
+                        }
+
+                        if (!_isEditMode) return;
+                        if (textBox.FocusState != FocusState.Unfocused)
+                        {
+                            textBox.SelectAll();
+                            Helpers.DebugLogger.Log(
+                                $"[AddressBar] FocusEditTextBox focused attempt={attempt} tb={textBox.FocusState}");
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        await FocusManager.TryFocusAsync(AutoSuggest, FocusState.Programmatic);
+                    }
+
+                    await System.Threading.Tasks.Task.Delay(50);
                 }
 
-                if (textBox != null && textBox.FocusState != FocusState.Unfocused)
-                    textBox.SelectAll();
-
+                var finalTb = FindDescendant<TextBox>(AutoSuggest);
                 Helpers.DebugLogger.Log(
-                    $"[AddressBar] FocusEditTextBox state={state} tb={(textBox?.FocusState.ToString() ?? "null")} auto={AutoSuggest.FocusState}");
+                    $"[AddressBar] FocusEditTextBox gave up tb={(finalTb?.FocusState.ToString() ?? "null")} auto={AutoSuggest.FocusState}");
             }
             catch (Exception ex)
             {
